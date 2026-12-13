@@ -19,6 +19,7 @@ import {
   serializeVault,
   serializeVerified,
   checksum,
+  hasSaveMagic,
   u32,
   ItemMode,
   StorePage,
@@ -43,6 +44,15 @@ describe('round trip', () => {
     const data = load(f);
     const st = parseStash(data, f);
     expect(Buffer.from(serializeStash(st)).equals(Buffer.from(data))).toBe(true);
+  });
+});
+
+describe('save folder detection', () => {
+  test('every fixture carries the D2 signature, other files do not', () => {
+    for (const f of [...chars, ...stashes]) expect(hasSaveMagic(load(f))).toBe(true);
+    expect(hasSaveMagic(new Uint8Array([0x55, 0xaa, 0x55, 0xaa]))).toBe(false);
+    expect(hasSaveMagic(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9]))).toBe(false);
+    expect(hasSaveMagic(new Uint8Array(0))).toBe(false);
   });
 });
 

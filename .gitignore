@@ -37,6 +37,11 @@ npm-debug.log*
 Thumbs.db
 desktop.ini
 
+# coordinator workspace (local-only)
+COORDINATION.md
+TODO.md
+workbench/
+
 # never commit real save files by accident (test/demo saves are listed explicitly below)
 *.d2s
 *.d2i

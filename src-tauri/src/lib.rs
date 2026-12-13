@@ -75,6 +75,15 @@ fn entry_for(path: &Path) -> Option<SaveFileEntry> {
     })
 }
 
+/// True for the hidden staging / backup directories this app creates
+/// (`.save-import-<uuid>`, `.resources-import-<uuid>`, `.save-migration`).
+#[cfg(target_os = "ios")]
+fn is_hidden(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with('.'))
+}
+
 fn children(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir)
         .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect())
@@ -179,10 +188,19 @@ fn detect_save_folders(app: AppHandle) -> Result<Vec<String>, String> {
 fn ios_workspace(app: &AppHandle) -> Result<PathBuf, String> {
     let documents = app.path().document_dir().map_err(err)?;
     let workspace = documents.join("save");
+    fs::create_dir_all(&documents).map_err(err)?;
+    // An import that was killed mid-copy leaves a hidden `.save-import-*` tree behind. It is
+    // never a save folder: drop it before scanning, so it can neither be mistaken for one (and
+    // migrated into `save`) nor sit in the user's Files view eating storage.
+    for entry in children(&documents) {
+        if is_hidden(&entry) && entry.is_dir() {
+            let _ = fs::remove_dir_all(&entry);
+        }
+    }
     if workspace.is_dir() {
+        ios_vaults_root(&documents, &workspace)?;
         return Ok(workspace);
     }
-    fs::create_dir_all(&documents).map_err(err)?;
     // Older builds opened Documents itself. Copy any saves and companions into
     // the new visible `save` folder, leaving the originals untouched.
     let legacy_saves: Vec<PathBuf> = children(&documents)
@@ -193,8 +211,11 @@ fn ios_workspace(app: &AppHandle) -> Result<PathBuf, String> {
         .into_iter()
         .filter(|p| {
             p.is_dir()
+                && !is_hidden(p)
                 && p.file_name().and_then(|n| n.to_str()) != Some("exports")
                 && p.file_name().and_then(|n| n.to_str()) != Some("HLB Backups")
+                && p.file_name().and_then(|n| n.to_str()) != Some(VAULT_DIR)
+                && p.file_name().and_then(|n| n.to_str()) != Some("resources")
                 && contains_saves(p)
         })
         .collect();
@@ -648,19 +669,298 @@ fn backup_folder(app: AppHandle, folder: String, kind: String) -> Result<BackupR
     Ok(BackupResult { skipped: false, dir: Some(dir.to_string_lossy().into_owned()), files, bytes })
 }
 
-/// Vaults live in a folder next to the character saves, so backing up the save folder backs them up too.
+/// Vaults live in a folder next to the character saves on desktop, so backing up the save folder
+/// backs them up too. On iOS, vaults live independently in `<Documents>/HoradricLootBox-Vaults`
+/// so importing or exporting `<Documents>/save` never overwrites or leaks app vaults.
 const VAULT_DIR: &str = "HoradricLootBox-Vaults";
 const MOVED_NOTE: &str = "MOVED-TO-SAVE-FOLDER.txt";
 
-/// The vault folder inside a save folder. The first time, vaults kept in the app data folder by older
-/// versions are copied in (the originals stay, with a note saying where they went).
-fn vault_dir(app: &AppHandle, save_folder: &str) -> Result<PathBuf, String> {
-    let save = PathBuf::from(save_folder);
-    if !save.is_dir() {
-        return Err(format!("Save folder {} not found", save.display()));
+// Migration uses exclusive temp creation, never the general writer's fixed
+// File::create path: a leftover link must not redirect a write outside Vaults.
+#[cfg(any(target_os = "ios", test))]
+fn migration_regular_file(path: &Path) -> Result<fs::Metadata, String> {
+    let meta = fs::symlink_metadata(path).map_err(err)?;
+    if !meta.file_type().is_file() {
+        return Err(format!("Refusing non-regular migration file {}", path.display()));
     }
-    let dir = save.join(VAULT_DIR);
-    fs::create_dir_all(&dir).map_err(err)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(format!("Refusing hard-linked migration file {}", path.display()));
+        }
+    }
+    Ok(meta)
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn migration_check_tree(dir: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(dir).map_err(err)?;
+    if !meta.file_type().is_dir() {
+        return Err(format!("Refusing linked or non-directory migration path {}", dir.display()));
+    }
+    for entry in fs::read_dir(dir).map_err(err)? {
+        let path = entry.map_err(err)?.path();
+        if fs::symlink_metadata(&path).map_err(err)?.file_type().is_dir() {
+            migration_check_tree(&path)?;
+        } else {
+            migration_regular_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn write_verified(dst: &Path, data: &[u8]) -> Result<(), String> {
+    let tmp = dst.with_extension(format!("{}.hlb-tmp", dst.extension().and_then(|e| e.to_str()).unwrap_or("dat")));
+    // Existing ordinary temp files can be leftovers from an interrupted copy.
+    match fs::symlink_metadata(&tmp) {
+        Ok(_) => { migration_regular_file(&tmp)?; fs::remove_file(&tmp).map_err(err)?; }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(err(e)),
+    }
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(err)?;
+    file.write_all(data).map_err(err)?;
+    file.sync_all().map_err(err)?;
+    migration_regular_file(&tmp)?;
+    if fs::read(&tmp).map_err(err)? != data { return Err("Migration temporary copy verification failed".into()); }
+    fs::rename(&tmp, dst).map_err(err)?;
+    migration_regular_file(dst)?;
+    if fs::read(dst).map_err(err)? != data {
+        return Err(format!("Verification failed after writing {}", dst.display()));
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn preserve_conflict_copy(conflicts_dir: &Path, name: &std::ffi::OsStr, data: &[u8]) -> Result<PathBuf, String> {
+    match fs::symlink_metadata(conflicts_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(format!("Conflict backup path {} is not a regular directory", conflicts_dir.display()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::create_dir_all(conflicts_dir).map_err(err)?,
+        Err(e) => return Err(err(e)),
+    }
+    let base = name.to_string_lossy();
+    for idx in 1.. {
+        let candidate_name = if idx == 1 {
+            base.to_string()
+        } else {
+            format!("{}.conflict-{}", base, idx)
+        };
+        let candidate = conflicts_dir.join(candidate_name);
+        match fs::symlink_metadata(&candidate) {
+            Ok(meta) => {
+                let _ = meta;
+                migration_regular_file(&candidate)?;
+                if fs::read(&candidate).map_err(err)? == data {
+                    return Ok(candidate);
+                }
+                continue;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                write_verified(&candidate, data)?;
+                return Ok(candidate);
+            }
+            Err(e) => return Err(err(e)),
+        }
+    }
+    unreachable!()
+}
+
+/// Moves legacy iOS vaults out of `<Documents>/save/HoradricLootBox-Vaults` into
+/// `<Documents>/HoradricLootBox-Vaults`. Rejects symlinks and directory aliases before touching
+/// any file. Distinguishes prefix-truncated copies, divergent corrupted targets (preserving
+/// original target bytes in `conflicts/` before healing), and same-name conflicts. Source files
+/// are removed only after verifying both paths refer to distinct regular files and a recoverable
+/// copy exists at destination.
+#[cfg(any(target_os = "ios", test))]
+fn migrate_ios_save_vaults(legacy_dir: &Path, ios_vaults_dir: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(legacy_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("Refusing to migrate symlinked vault directory {}", legacy_dir.display()));
+            }
+            if !meta.file_type().is_dir() {
+                return Err(format!("Legacy vault path {} is not a directory", legacy_dir.display()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(err(e)),
+    }
+
+    match fs::symlink_metadata(ios_vaults_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(format!("Target vault directory {} is a symlink or non-directory", ios_vaults_dir.display()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::create_dir_all(ios_vaults_dir).map_err(err)?,
+        Err(e) => return Err(err(e)),
+    }
+
+    if fs::canonicalize(legacy_dir).map_err(err)? == fs::canonicalize(ios_vaults_dir).map_err(err)? {
+        return Err("Legacy and target vault directories resolve to the same location".into());
+    }
+
+    for parent in [legacy_dir.parent(), ios_vaults_dir.parent()].into_iter().flatten() {
+        if !fs::symlink_metadata(parent).map_err(err)?.file_type().is_dir() {
+            return Err(format!("Refusing linked migration parent {}", parent.display()));
+        }
+    }
+    // Preflight both complete trees before deleting anything, including temporary
+    // and conflict files. A second name for ANY file is a hard-link conflict.
+    migration_check_tree(legacy_dir)?;
+    migration_check_tree(ios_vaults_dir)?;
+
+    // Drop stale ordinary temp files only after the link preflight.
+    for entry_res in fs::read_dir(ios_vaults_dir).map_err(err)? {
+        let entry = entry_res.map_err(err)?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(err)?;
+        if meta.file_type().is_file() && has_ext(&path, &[".hlb-tmp"]) {
+            fs::remove_file(&path).map_err(err)?;
+        }
+    }
+
+    let mut disposable = Vec::new();
+    let mut keep_dir = false;
+    for entry_res in fs::read_dir(legacy_dir).map_err(err)? {
+        let entry = entry_res.map_err(err)?;
+        let path = entry.path();
+        let src_meta = fs::symlink_metadata(&path).map_err(err)?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let is_bak = has_ext(&path, &[".json.bak"]);
+        if src_meta.file_type().is_symlink() {
+            if is_vault(&path) || is_bak {
+                return Err(format!("Refusing to migrate symlinked vault file {}", path.display()));
+            }
+            keep_dir = true;
+            continue;
+        }
+        if !src_meta.file_type().is_file() {
+            keep_dir = true;
+            continue;
+        }
+        if !is_vault(&path) && !is_bak {
+            if name_str == ".DS_Store" || has_ext(&path, &[".hlb-tmp"]) {
+                disposable.push(path);
+            } else {
+                keep_dir = true;
+            }
+            continue;
+        }
+
+        let src_bytes = fs::read(&path).map_err(err)?;
+        let dst = ios_vaults_dir.join(&name);
+        match fs::symlink_metadata(&dst) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                write_verified(&dst, &src_bytes)?;
+            }
+            Err(e) => return Err(err(e)),
+            Ok(dst_meta) => {
+                if dst_meta.file_type().is_symlink() {
+                    return Err(format!("Refusing to access symlinked target vault {}", dst.display()));
+                }
+                if !dst_meta.file_type().is_file() {
+                    return Err(format!("Target vault path {} is not a regular file", dst.display()));
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if src_meta.dev() == dst_meta.dev() && src_meta.ino() == dst_meta.ino() {
+                        return Err(format!("Source {} and target {} alias the same file", path.display(), dst.display()));
+                    }
+                }
+                let dst_bytes = fs::read(&dst).map_err(err)?;
+                if dst_bytes != src_bytes {
+                    let conflicts_dir = ios_vaults_dir.join("conflicts");
+                    let src_valid = serde_json::from_slice::<serde_json::Value>(&src_bytes).is_ok();
+                    let dst_valid = serde_json::from_slice::<serde_json::Value>(&dst_bytes).is_ok();
+                    if src_valid && !dst_valid {
+                        // Even a truncated target may contain recoverable data. Preserve
+                        // its exact bytes before replacing it with a validated source.
+                        preserve_conflict_copy(&conflicts_dir, &name, &dst_bytes)?;
+                        write_verified(&dst, &src_bytes)?;
+                    } else {
+                        // A valid destination always wins over a damaged source. If
+                        // both are invalid or divergent, retain both byte sequences.
+                        preserve_conflict_copy(&conflicts_dir, &name, &src_bytes)?;
+                    }
+                }
+            }
+        }
+        // Recheck the source immediately before cleanup, after its copy was verified.
+        migration_regular_file(&path)?;
+        if fs::read(&path).map_err(err)? != src_bytes { return Err("Vault source changed during migration".into()); }
+        fs::remove_file(&path).map_err(err)?;
+    }
+
+    for p in disposable {
+        let _ = fs::remove_file(p);
+    }
+    if !keep_dir {
+        fs::remove_dir(legacy_dir).map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Resolves the independent iOS vaults directory (`<Documents>/HoradricLootBox-Vaults`)
+/// and ensures any legacy vaults created inside `save/` have been migrated out.
+#[cfg(any(target_os = "ios", test))]
+fn ios_vaults_root(documents: &Path, save_workspace: &Path) -> Result<PathBuf, String> {
+    if let Ok(meta) = fs::symlink_metadata(save_workspace) {
+        if meta.file_type().is_symlink() {
+            return Err(format!("Refusing to migrate from symlinked save workspace {}", save_workspace.display()));
+        }
+    }
+    let dir = documents.join(VAULT_DIR);
+    if let Ok(meta) = fs::symlink_metadata(&dir) {
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Err(format!("Vault directory {} is a symlink or non-directory", dir.display()));
+        }
+    } else {
+        fs::create_dir_all(&dir).map_err(err)?;
+    }
+    migrate_ios_save_vaults(&save_workspace.join(VAULT_DIR), &dir)?;
+    Ok(dir)
+}
+
+/// Redirects any stale iOS vault path inside `<Documents>/save` to `<Documents>/HoradricLootBox-Vaults`.
+#[cfg(any(target_os = "ios", test))]
+fn normalize_ios_vault_path(path: PathBuf, documents: &Path, ios_vaults: &Path) -> PathBuf {
+    let save_dir = documents.join("save");
+    if path.starts_with(&save_dir) {
+        if let Some(name) = path.file_name() {
+            return ios_vaults.join(name);
+        }
+    }
+    path
+}
+
+/// The vault folder inside a save folder (or `<Documents>/HoradricLootBox-Vaults` on iOS).
+/// The first time, vaults kept in the app data folder by older versions are copied in
+/// (the originals stay, with a note saying where they went).
+fn vault_dir(app: &AppHandle, save_folder: &str) -> Result<PathBuf, String> {
+    #[cfg(target_os = "ios")]
+    let dir = {
+        let _ = save_folder;
+        let documents = app.path().document_dir().map_err(err)?;
+        ios_vaults_root(&documents, &documents.join("save"))?
+    };
+    #[cfg(not(target_os = "ios"))]
+    let dir = {
+        let save = PathBuf::from(save_folder);
+        if !save.is_dir() {
+            return Err(format!("Save folder {} not found", save.display()));
+        }
+        let d = save.join(VAULT_DIR);
+        fs::create_dir_all(&d).map_err(err)?;
+        d
+    };
     if let Ok(old) = app.path().app_data_dir().map(|d| d.join("vaults")) {
         migrate_vaults(&old, &dir);
     }
@@ -721,7 +1021,18 @@ fn write_vault(
     existing_path: Option<String>,
 ) -> Result<String, String> {
     let path = match existing_path {
-        Some(p) if is_vault(Path::new(&p)) => PathBuf::from(p),
+        Some(p) if is_vault(Path::new(&p)) => {
+            #[cfg(target_os = "ios")]
+            {
+                let documents = app.path().document_dir().map_err(err)?;
+                let ios_vaults = ios_vaults_root(&documents, &documents.join("save"))?;
+                normalize_ios_vault_path(PathBuf::from(p), &documents, &ios_vaults)
+            }
+            #[cfg(not(target_os = "ios"))]
+            {
+                PathBuf::from(p)
+            }
+        }
         _ => {
             let safe: String = name
                 .chars()
@@ -1171,5 +1482,221 @@ mod tests {
         let listed = list_saves(saves.to_string_lossy().into()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "Warlock.d2s");
+    }
+
+    #[test]
+    fn ios_vault_migration_preserves_damaged_and_divergent_versions() {
+        for (src, dst) in [
+            (b"{\"entries\":[1]}garbage".as_slice(), b"{\"entries\":[1]}".as_slice()),
+            (b"{\"entries\":[1],", b"{\"entries\":[2],"),
+            (b"{\"entries\":[1],", b"{\"entries\":[1]"),
+        ] {
+            let docs = temp_dir("ios-vault-invalid");
+            let legacy = docs.join("save").join(VAULT_DIR);
+            let target = docs.join(VAULT_DIR);
+            fs::create_dir_all(&legacy).unwrap();
+            fs::create_dir_all(&target).unwrap();
+            fs::write(legacy.join("MainVault.hlb.json"), src).unwrap();
+            fs::write(target.join("MainVault.hlb.json"), dst).unwrap();
+            // A blocked backup must leave BOTH originals untouched.
+            fs::write(target.join("conflicts"), b"blocked").unwrap();
+            assert!(migrate_ios_save_vaults(&legacy, &target).is_err());
+            assert_eq!(fs::read(legacy.join("MainVault.hlb.json")).unwrap(), src);
+            assert_eq!(fs::read(target.join("MainVault.hlb.json")).unwrap(), dst);
+            fs::remove_file(target.join("conflicts")).unwrap();
+            migrate_ios_save_vaults(&legacy, &target).unwrap();
+            assert_eq!(fs::read(target.join("MainVault.hlb.json")).unwrap(), dst);
+            assert_eq!(fs::read(target.join("conflicts/MainVault.hlb.json")).unwrap(), src);
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn ios_vault_migration_rejects_all_link_positions_before_cleanup() {
+        use std::os::unix::fs::symlink;
+        for position in ["source", "target", "temp", "conflict", "conflict-temp"] {
+            for hard in [false, true] {
+                let docs = temp_dir("ios-vault-link-position");
+                let legacy = docs.join("save").join(VAULT_DIR);
+                let target = docs.join(VAULT_DIR);
+                fs::create_dir_all(&legacy).unwrap();
+                fs::create_dir_all(target.join("conflicts")).unwrap();
+                let src = legacy.join("MainVault.hlb.json");
+                let dst = target.join("MainVault.hlb.json");
+                fs::write(&src, b"{\"src\":1}").unwrap();
+                fs::write(&dst, b"{\"dst\":2}").unwrap();
+                let outside = docs.join("outside");
+                let linked = match position {
+                    "source" => src.clone(),
+                    "target" => dst.clone(),
+                    "temp" => target.join("MainVault.hlb.json.hlb-tmp"),
+                    "conflict" => target.join("conflicts/MainVault.hlb.json"),
+                    _ => target.join("conflicts/MainVault.hlb.json.hlb-tmp"),
+                };
+                if linked.exists() {
+                    fs::copy(&linked, &outside).unwrap();
+                    fs::remove_file(&linked).unwrap();
+                } else { fs::write(&outside, b"external bytes").unwrap(); }
+                if hard { fs::hard_link(&outside, &linked).unwrap(); }
+                else { symlink(&outside, &linked).unwrap(); }
+                let before_src = fs::read(&src).unwrap();
+                let before_dst = fs::read(&dst).unwrap();
+                let before_outside = fs::read(&outside).unwrap();
+                assert!(migrate_ios_save_vaults(&legacy, &target).is_err(), "{position} hard={hard}");
+                assert_eq!(fs::read(&src).unwrap(), before_src);
+                assert_eq!(fs::read(&dst).unwrap(), before_dst);
+                assert_eq!(fs::read(&outside).unwrap(), before_outside);
+                assert!(fs::symlink_metadata(&linked).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn ios_vaults_live_outside_save_and_migrate_cleanly() {
+        let docs = temp_dir("ios-vaults");
+        let save_dir = docs.join("save");
+        let legacy_vaults = save_dir.join(VAULT_DIR);
+        fs::create_dir_all(save_dir.join("David")).unwrap();
+        fs::write(save_dir.join("David/David.d2s"), b"d2s").unwrap();
+        fs::create_dir_all(&legacy_vaults).unwrap();
+        fs::write(legacy_vaults.join("MainVault.hlb.json"), "{\"v\":1}").unwrap();
+        fs::write(legacy_vaults.join("MobileTray.hlb.json"), "{\"tray\":1}").unwrap();
+        fs::write(legacy_vaults.join("MainVault.hlb.json.bak"), "{\"v\":0}").unwrap();
+
+        // 1. Complete migration: copies vaults & .json.bak out and removes legacy folder.
+        let ios_vaults = ios_vaults_root(&docs, &save_dir).unwrap();
+        assert_eq!(ios_vaults, docs.join(VAULT_DIR));
+        assert!(!ios_vaults.starts_with(&save_dir));
+        assert!(!legacy_vaults.exists(), "legacy vault dir inside save/ should be removed after migration");
+        assert_eq!(fs::read_to_string(ios_vaults.join("MainVault.hlb.json")).unwrap(), "{\"v\":1}");
+        assert_eq!(fs::read_to_string(ios_vaults.join("MobileTray.hlb.json")).unwrap(), "{\"tray\":1}");
+        assert_eq!(fs::read_to_string(ios_vaults.join("MainVault.hlb.json.bak")).unwrap(), "{\"v\":0}");
+        // Game saves inside save/ must remain untouched.
+        assert_eq!(fs::read(save_dir.join("David/David.d2s")).unwrap(), b"d2s");
+
+        // 2. Retry heals the destination while retaining the truncated bytes as well.
+        let full_main = "{\"name\":\"MainVault\",\"entries\":[1,2,3]}";
+        fs::write(ios_vaults.join("MainVault.hlb.json"), "{\"name\":\"MainVault\",").unwrap();
+        fs::write(ios_vaults.join("MobileTray.hlb.json"), "").unwrap();
+        fs::write(ios_vaults.join("MainVault.hlb.json.hlb-tmp"), "stale").unwrap();
+        fs::create_dir_all(&legacy_vaults).unwrap();
+        fs::write(legacy_vaults.join("MainVault.hlb.json"), full_main).unwrap();
+        fs::write(legacy_vaults.join("MobileTray.hlb.json"), "{\"tray\":42}").unwrap();
+        ios_vaults_root(&docs, &save_dir).unwrap();
+        assert_eq!(fs::read_to_string(ios_vaults.join("MainVault.hlb.json")).unwrap(), full_main);
+        assert_eq!(fs::read_to_string(ios_vaults.join("MobileTray.hlb.json")).unwrap(), "{\"tray\":42}");
+        assert_eq!(fs::read(ios_vaults.join("conflicts/MainVault.hlb.json")).unwrap(), b"{\"name\":\"MainVault\",");
+        fs::remove_dir_all(ios_vaults.join("conflicts")).unwrap();
+        assert!(!ios_vaults.join("MainVault.hlb.json.hlb-tmp").exists());
+        assert!(!legacy_vaults.exists());
+
+        // 2b. Divergent tail-corrupted newer target must be preserved in `conflicts/` before healing `dst`.
+        let corrupt_newer = "{\"name\":\"MainVault\",\"entries\":[{\"uid\":\"unique-new\"}],\"tail\":";
+        let valid_older = "{\"name\":\"MainVault\",\"entries\":[{\"uid\":\"old\"}]}";
+        fs::write(ios_vaults.join("MainVault.hlb.json"), corrupt_newer).unwrap();
+        fs::create_dir_all(&legacy_vaults).unwrap();
+        fs::write(legacy_vaults.join("MainVault.hlb.json"), valid_older).unwrap();
+        ios_vaults_root(&docs, &save_dir).unwrap();
+        assert_eq!(fs::read_to_string(ios_vaults.join("MainVault.hlb.json")).unwrap(), valid_older);
+        assert_eq!(
+            fs::read_to_string(ios_vaults.join("conflicts/MainVault.hlb.json")).unwrap(),
+            corrupt_newer
+        );
+        assert!(!legacy_vaults.exists());
+        let _ = fs::remove_dir_all(ios_vaults.join("conflicts"));
+
+        // 3. Same-name conflict with different valid contents preserves BOTH new target and legacy copy.
+        fs::write(ios_vaults.join("MainVault.hlb.json"), "{\"v\":99}").unwrap();
+        fs::write(ios_vaults.join("MobileTray.hlb.json"), "{\"tray\":99}").unwrap();
+        fs::create_dir_all(&legacy_vaults).unwrap();
+        fs::write(legacy_vaults.join("MainVault.hlb.json"), "{\"v\":2}").unwrap();
+        fs::write(legacy_vaults.join("MobileTray.hlb.json"), "{\"tray\":2}").unwrap();
+        ios_vaults_root(&docs, &save_dir).unwrap();
+        assert_eq!(fs::read_to_string(ios_vaults.join("MainVault.hlb.json")).unwrap(), "{\"v\":99}");
+        assert_eq!(fs::read_to_string(ios_vaults.join("MobileTray.hlb.json")).unwrap(), "{\"tray\":99}");
+        assert_eq!(
+            fs::read_to_string(ios_vaults.join("conflicts/MainVault.hlb.json")).unwrap(),
+            "{\"v\":2}"
+        );
+        assert_eq!(
+            fs::read_to_string(ios_vaults.join("conflicts/MobileTray.hlb.json")).unwrap(),
+            "{\"tray\":2}"
+        );
+        assert!(!legacy_vaults.exists());
+
+        // 4. Unreadable legacy directory propagates error and leaves directory untouched.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::create_dir_all(&legacy_vaults).unwrap();
+            fs::write(legacy_vaults.join("MainVault.hlb.json"), "{\"v\":3}").unwrap();
+            fs::set_permissions(&legacy_vaults, fs::Permissions::from_mode(0o000)).unwrap();
+            let res = ios_vaults_root(&docs, &save_dir);
+            fs::set_permissions(&legacy_vaults, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(res.is_err(), "read_dir failure must not be swallowed");
+            assert_eq!(
+                fs::read_to_string(legacy_vaults.join("MainVault.hlb.json")).unwrap(),
+                "{\"v\":3}"
+            );
+            let _ = fs::remove_dir_all(&legacy_vaults);
+        }
+
+        // 5. Symlinked legacy dir, symlinked target file, directory alias, and hard-link alias must all be rejected without deleting source.
+        #[cfg(unix)]
+        {
+            // 5a. Directory alias via symlinked save workspace -> same canonical dir
+            let alias_root = temp_dir("ios-vaults-alias");
+            let alias_vaults = alias_root.join(VAULT_DIR);
+            fs::create_dir_all(&alias_vaults).unwrap();
+            fs::write(alias_vaults.join("MainVault.hlb.json"), "{\"keep\":1}").unwrap();
+            std::os::unix::fs::symlink(&alias_root, alias_root.join("save")).unwrap();
+            assert!(ios_vaults_root(&alias_root, &alias_root.join("save")).is_err());
+            assert_eq!(fs::read_to_string(alias_vaults.join("MainVault.hlb.json")).unwrap(), "{\"keep\":1}");
+
+            // 5b. Symlinked legacy HoradricLootBox-Vaults inside save/ -> same directory alias
+            let alias2 = temp_dir("ios-vaults-alias2");
+            let alias2_vaults = alias2.join(VAULT_DIR);
+            fs::create_dir_all(alias2.join("save")).unwrap();
+            fs::create_dir_all(&alias2_vaults).unwrap();
+            fs::write(alias2_vaults.join("MainVault.hlb.json"), "{\"keep\":2}").unwrap();
+            std::os::unix::fs::symlink(&alias2_vaults, alias2.join("save").join(VAULT_DIR)).unwrap();
+            assert!(ios_vaults_root(&alias2, &alias2.join("save")).is_err());
+            assert_eq!(fs::read_to_string(alias2_vaults.join("MainVault.hlb.json")).unwrap(), "{\"keep\":2}");
+
+            // 5c. Symlinked target vault file inside ios_vaults_dir -> reject without following
+            let link_case = temp_dir("ios-vaults-linkfile");
+            let link_save = link_case.join("save");
+            let link_legacy = link_save.join(VAULT_DIR);
+            let link_target = link_case.join(VAULT_DIR);
+            let outside = link_case.join("outside.hlb.json");
+            fs::create_dir_all(&link_legacy).unwrap();
+            fs::create_dir_all(&link_target).unwrap();
+            fs::write(&outside, "{\"outside\":1}").unwrap();
+            fs::write(link_legacy.join("MainVault.hlb.json"), "{\"src\":1}").unwrap();
+            std::os::unix::fs::symlink(&outside, link_target.join("MainVault.hlb.json")).unwrap();
+            assert!(ios_vaults_root(&link_case, &link_save).is_err());
+            assert_eq!(fs::read_to_string(link_legacy.join("MainVault.hlb.json")).unwrap(), "{\"src\":1}");
+            assert_eq!(fs::read_to_string(&outside).unwrap(), "{\"outside\":1}");
+
+            // 5d. Hard-linked same-inode file between legacy and target -> reject without deleting
+            let hard_case = temp_dir("ios-vaults-hardlink");
+            let hard_save = hard_case.join("save");
+            let hard_legacy = hard_save.join(VAULT_DIR);
+            let hard_target = hard_case.join(VAULT_DIR);
+            fs::create_dir_all(&hard_legacy).unwrap();
+            fs::create_dir_all(&hard_target).unwrap();
+            fs::write(hard_legacy.join("MainVault.hlb.json"), "{\"hard\":1}").unwrap();
+            fs::hard_link(hard_legacy.join("MainVault.hlb.json"), hard_target.join("MainVault.hlb.json")).unwrap();
+            assert!(ios_vaults_root(&hard_case, &hard_save).is_err());
+            assert_eq!(fs::read_to_string(hard_legacy.join("MainVault.hlb.json")).unwrap(), "{\"hard\":1}");
+        }
+
+        // 6. Stale paths inside save/ redirect to <Documents>/HoradricLootBox-Vaults.
+        let redirected = normalize_ios_vault_path(
+            save_dir.join(VAULT_DIR).join("MainVault.hlb.json"),
+            &docs,
+            &ios_vaults,
+        );
+        assert_eq!(redirected, ios_vaults.join("MainVault.hlb.json"));
     }
 }

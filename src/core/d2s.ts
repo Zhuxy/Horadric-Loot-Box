@@ -70,6 +70,15 @@ export function isCharacterFile(data: Uint8Array): boolean {
   return data.length > 16 && u32(data, 0) === SAVE_MAGIC;
 }
 
+/**
+ * True when `data` starts with the Diablo II file signature (0xaa55aa55), which both .d2s and
+ * .d2i files carry. Cheaper than a full parse: used to tell a real save folder from a folder
+ * that merely holds files with the right extension.
+ */
+export function hasSaveMagic(data: Uint8Array): boolean {
+  return data.length >= 8 && u32(data, 0) === SAVE_MAGIC;
+}
+
 export function parseCharacter(data: Uint8Array, fileName?: string): D2Character {
   if (!isCharacterFile(data)) throw new Error('Not a Diablo II character file (bad magic)');
   const version = u32(data, 4);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { GD } from '../core';
-import { availablePlatforms, type Platform } from '../platform';
+import { GD, hasSaveMagic } from '../core';
+import { availablePlatforms, type Platform, type SaveFileEntry } from '../platform';
 import { Store, TRADE_ID, desc, docLabel, savedSettings, type ItemView } from '../state/store';
 import { QUALITY_TEXT } from './Tooltip';
 import { UI_SCALE_MAX, UI_SCALE_MIN, applyUiScale, defaultUiScale } from './scale';
@@ -9,6 +9,21 @@ import { Pane } from './Pane';
 import { SearchPanel } from './SearchPanel';
 import { Sidebar } from './Sidebar';
 import { TooltipProvider } from './Tooltip';
+
+/**
+ * Cheap "is this really a save folder?" probe: reads the first few candidates and requires the
+ * Diablo II file signature, so a wrong pick can't open an app full of unparseable documents.
+ */
+async function looksLikeSaveFolder(p: Platform, saves: SaveFileEntry[]): Promise<boolean> {
+  for (const entry of saves.slice(0, 4)) {
+    try {
+      if (hasSaveMagic(await p.readFile(entry.path))) return true;
+    } catch {
+      // unreadable file: try the next candidate
+    }
+  }
+  return false;
+}
 
 export function App() {
   const platforms = useMemo(availablePlatforms, []);
@@ -24,8 +39,15 @@ export function App() {
     // check the folder before entering the app, so a typo or a folder that isn't a save folder
     // (e.g. one of the game-art folders) stays on the welcome screen instead of opening empty
     const saves = await p.listSaves(f);
-    if (p.id === 'tauri' && saves.length === 0)
-      throw new Error(`No .d2s or .d2i saves found in ${f}. Choose the folder that holds your characters (or the one with a subfolder per character).`);
+    if (p.id === 'tauri') {
+      if (saves.length === 0)
+        throw new Error(`No .d2s or .d2i saves found in ${f}. Choose the folder that holds your characters (or the one with a subfolder per character).`);
+      // A folder can hold .d2s / .d2i files that aren't D2R saves (downloads, another game's data).
+      // Only real D2 files start with the 0xaa55aa55 signature, so refuse a folder where not one
+      // of the first candidates looks like a save: opening it would leave an empty app.
+      if (!(await looksLikeSaveFolder(p, saves)))
+        throw new Error(`${f} doesn't look like a Diablo II: Resurrected save folder (no readable .d2s or .d2i). Choose the folder that holds your characters.`);
+    }
     const s = new Store(p);
     setStore(s);
     await s.openFolder(f);

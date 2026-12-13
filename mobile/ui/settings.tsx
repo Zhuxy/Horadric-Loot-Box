@@ -21,6 +21,8 @@ function SettingsBlock({ icon, title, note, tag, children }: { icon: string; tit
   );
 }
 
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 /** Settings tab (SPEC §5.4): sync, artwork, backups and about. The tray and real-time saving have no switches. */
 export function SettingsScreen({ afterChange }: { afterChange: () => void }) {
   const store = useStore();
@@ -36,17 +38,22 @@ export function SettingsScreen({ afterChange }: { afterChange: () => void }) {
     setBusy('import');
     try {
       await flushOrThrow();
-      if (store.files.length && !window.confirm('导入会替换本 App 当前的 save 文件夹（旧文件会先备份在 App 内），继续吗？')) return;
+      if (
+        store.files.length &&
+        !window.confirm('导入会替换本 App 当前的 save 文件夹（旧存档会先备份在 App 内，Horadric Vault 与装备托盘独立保存不受影响）。继续后请选择 D2R Mobile 的 save 文件夹本身。')
+      ) {
+        return;
+      }
       // Snapshot the outgoing folder before the native sync replaces it; a backup failure
       // aborts the import rather than destroying the only copy.
       if (store.folder) await store.platform.backupFolder(store.folder, 'import');
       const count = await invoke<string | null>('ios_import_saves');
       if (count !== null) {
         await store.reload();
-        store.toast('success', `已导入 ${count} 个存档。`);
+        store.toast('success', `已导入 ${count} 个存档（Vault 与托盘保持独立）。`);
       }
     } catch (error) {
-      store.toast('error', `导入失败：${String(error)}`);
+      store.toast('error', `导入失败：${errorText(error)}`);
     } finally {
       setBusy(null);
     }
@@ -58,9 +65,12 @@ export function SettingsScreen({ afterChange }: { afterChange: () => void }) {
     try {
       await flushOrThrow();
       const result = await invoke<string | null>('ios_export_saves');
-      if (result !== null) store.toast('success', '已将 save 文件夹导出到所选位置。');
+      if (result !== null) {
+        const countText = /^\d+$/.test(result) ? `${result} 个` : '';
+        store.toast('success', `已将 ${countText}存档导出到 D2R Mobile 的 save 目录（不含 Vault）。`);
+      }
     } catch (error) {
-      store.toast('error', `导出失败：${String(error)}`);
+      store.toast('error', `导出失败：${errorText(error)}`);
     } finally {
       setBusy(null);
     }
@@ -105,15 +115,16 @@ export function SettingsScreen({ afterChange }: { afterChange: () => void }) {
       <SettingsBlock
         icon="📥"
         title="存档同步（考进考出）"
-        note={`把 D2R Mobile 的 save 文件夹考入 App，也可以把改好的 save 导出回文件 App。当前 ${store.files.length} 个存档。`}
+        note={`把 D2R Mobile 的 save 文件夹考入 App，或把改好的存档写回选定的 D2R Mobile save 目录。当前 ${store.files.length} 个存档。`}
         tag={tauri ? undefined : { text: '仅真机' }}
       >
         <div className="m-setstats">文件 › 我的 iPhone › Horadric Loot Box › save</div>
+        <div className="m-sethint">导入和导出都请进入并选中 D2R Mobile 的 save 文件夹本身（不要选它的上层目录）；如个人仓库有未完成翻页，请先回到 D2R Mobile 完成翻页并退出游戏再同步。Horadric Vault 与托盘独立保存在 HoradricLootBox-Vaults，不会混入游戏存档。</div>
         <button className="m-btn m-btn-gold" disabled={!!busy || !tauri} onClick={importSaves}>
           {busy === 'import' ? '导入中…' : '从 D2R Mobile 导入 save'}
         </button>
         <button className="m-btn m-btn-ghost" disabled={!!busy || !tauri || !store.files.length} onClick={exportSaves}>
-          {busy === 'export' ? '导出中…' : '导出 save 到指定位置'}
+          {busy === 'export' ? '导出中…' : '导出到 D2R Mobile 的 save 目录'}
         </button>
         <button className="m-btn m-btn-ghost" disabled={!!busy} onClick={reload}>
           {busy === 'reload' ? '载入中…' : '重新载入'}
@@ -146,7 +157,7 @@ export function SettingsScreen({ afterChange }: { afterChange: () => void }) {
             打开备份文件夹
           </button>
         )}
-        {!store.platform.revealBackups && <div className="m-sethint">备份在文件 App 的 HLB Backups 文件夹里；应用内查看 / 恢复入口在后续版本补齐。</div>}
+        {!store.platform.revealBackups && <div className="m-sethint">日常备份：文件 → 我的 iPhone → Horadric Loot Box → HLB Backups。导出失败原档：同一位置的 HLB Export Recovery → export-backups → 提示中的批次 → save。先复制整个 save 文件夹到安全位置；退出游戏后用整组副本恢复，勿混合新旧文件。也可在本页「从 D2R Mobile 导入 save」中选择复制出的 save，恢复到 App（会替换当前工作区）。</div>}
       </SettingsBlock>
 
       <SettingsBlock icon="ℹ️" title="关于" note="Horadric Loot Box 移动版 · 随身仓库管理" tag={{ text: `v${__APP_VERSION__}` }}>
