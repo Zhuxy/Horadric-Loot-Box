@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>HLB 移动版原型 v3 · 真实存档</title>
+<title>HLB 移动版原型 v3.1 · 宠物陈列室</title>
 <style>
   :root{
     --gold:#d4b66a; --gold-dim:#9c7a34; --gold-faint:#6e5a2e;
@@ -223,6 +223,38 @@
   .mercinfo .mn{color:var(--gold);font-size:14px}
   .emptybox{margin:26px 20px;text-align:center;color:var(--ink-faint);font-size:13px;line-height:1.9;
     border:1px dashed var(--panel-edge);border-radius:8px;padding:26px 14px}
+  /* ---------- bound demon / showroom (SPEC v2.2 §5.1.5) ---------- */
+  .petscroll{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:14px}
+  .petcard{margin:12px 14px 0;border:1px solid var(--panel-edge);border-radius:10px;padding:14px 14px 12px;
+    background:linear-gradient(180deg,rgba(52,40,22,.35),rgba(18,15,11,.5));text-align:center}
+  .petstage{position:relative;height:168px;display:flex;align-items:flex-end;justify-content:center;overflow:hidden}
+  .petstage .halo{position:absolute;bottom:6px;width:190px;height:44px;border-radius:50%;
+    background:radial-gradient(50% 50% at 50% 50%,rgba(212,182,106,.28),transparent 70%);animation:petglow 2.6s ease-in-out infinite}
+  .petstage svg{position:relative;animation:petbreathe 2.6s ease-in-out infinite;transform-origin:50% 100%}
+  @keyframes petbreathe{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-5px) scale(1.015)}}
+  @keyframes petglow{0%,100%{opacity:.55;transform:scaleX(.94)}50%{opacity:1;transform:scaleX(1.05)}}
+  .petcap{font-size:10.5px;color:var(--ink-faint);margin-top:2px}
+  .petname{font-size:17px;color:var(--gold);margin-top:6px;letter-spacing:.06em}
+  .petsub{font-size:11.5px;color:var(--ink-dim);margin-top:2px}
+  .affixrow{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;margin-top:9px}
+  .affix{font-size:11.5px;padding:2.5px 9px;border-radius:11px;border:1px solid var(--gold-faint);color:var(--ink);background:rgba(0,0,0,.35)}
+  .affix.granted{border-color:#4a5a7a;color:#a9c2e8}
+  .affixlab{width:100%;font-size:10.5px;color:var(--ink-faint);margin-top:3px}
+  .petbtns{display:flex;gap:8px;margin-top:13px}
+  .petbtns button{flex:1;padding:9px 0;border-radius:6px;border:1px solid var(--gold-faint);background:rgba(60,48,20,.35);
+    color:var(--gold);font-size:13px;font-weight:700;cursor:pointer}
+  .petbtns button:disabled{opacity:.38;font-weight:400}
+  .showhead{display:flex;align-items:baseline;margin:18px 14px 0}
+  .showhead .t{font-size:14px;color:var(--gold);letter-spacing:.08em}
+  .showhead .n{margin-left:auto;font-size:11px;color:var(--ink-faint)}
+  .showgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:9px 14px 0}
+  .showcell{border:1px solid var(--panel-edge);border-radius:8px;padding:9px 4px 8px;text-align:center;cursor:pointer;
+    background:linear-gradient(180deg,rgba(40,32,20,.3),rgba(14,12,10,.55))}
+  .showcell .stage{height:74px;display:flex;align-items:flex-end;justify-content:center}
+  .showcell svg{animation:petbreathe 3.1s ease-in-out infinite;transform-origin:50% 100%}
+  .showcell .nm{font-size:12.5px;color:var(--ink);margin-top:5px}
+  .showcell .af{font-size:10px;color:var(--ink-faint);line-height:1.5;padding:0 3px}
+  .showcell.cur{border-color:var(--gold-faint);box-shadow:0 0 0 1px rgba(212,182,106,.25) inset}
   /* ---------- stash ---------- */
   .charchips{display:flex;gap:6px;padding:10px 12px 0;overflow-x:auto;flex:0 0 auto}
   .charchips button{flex:0 0 auto;background:rgba(0,0,0,.35);border:1px solid var(--panel-edge);color:var(--ink-dim);border-radius:20px;padding:5px 13px;font-size:12.5px;cursor:pointer}
@@ -704,13 +736,13 @@ function buildCharList(scr){
 }
 /* ================= char: detail ================= */
 function subtabHTML(){
-  return '<div class="subtabs">'+[['attrs','属性'],['equip','装备'],['skills','技能'],['merc','佣兵']].map(t=>'<button data-sub="'+t[0]+'" class="'+(S.sub===t[0]?'on':'')+'">'+t[1]+'</button>').join('')+'</div>';
+  return '<div class="subtabs">'+[['attrs','属性'],['equip','装备'],['skills','技能'],['merc','佣兵'],['pet','宠物']].map(t=>'<button data-sub="'+t[0]+'" class="'+(S.sub===t[0]?'on':'')+'">'+t[1]+'</button>').join('')+'</div>';
 }
 function buildCharDetail(scr){
   scr.innerHTML = subtabHTML() + '<div class="padwrap" id="subbody"></div>';
   scr.querySelectorAll('[data-sub]').forEach(b=> b.onclick=()=>{ S.sub=b.dataset.sub; S.beltOpen=false; render(); });
   const body = scr.querySelector('#subbody');
-  if(S.sub==='equip') buildEquip(body); else if(S.sub==='attrs') buildAttrs(body); else if(S.sub==='skills') buildSkills(body); else buildMerc(body);
+  if(S.sub==='equip') buildEquip(body); else if(S.sub==='attrs') buildAttrs(body); else if(S.sub==='skills') buildSkills(body); else if(S.sub==='pet') buildPet(body); else buildMerc(body);
 }
 /* ---- paper doll ---- */
 const DOLL = [
@@ -862,6 +894,94 @@ function buildMerc(body){
 }
 function subtabMercEmpty(){
   return '<div class="emptybox">🪦<br>尚未雇佣佣兵<br><span style="font-size:12px">在游戏里雇佣后，这里会出现佣兵的属性与装备面板</span></div>';
+}
+/* ---- bound demon / showroom (SPEC v2.2 §5.1.5, prototype mock) ---- */
+function demonSVG(hue, h){
+  const rim = 'hsl('+hue+',55%,58%)', fill = 'hsl('+hue+',32%,13%)';
+  return '<svg width="'+Math.round(h*0.8)+'" height="'+h+'" viewBox="0 0 120 150">'+
+    '<path d="M60 34 L44 12 L50 34 L34 18 L42 44 C28 34 14 34 6 44 C16 50 20 60 19 72 L30 62 C28 76 32 88 40 96 L46 84 L48 104 L40 138 L52 138 L58 112 L62 112 L68 138 L80 138 L72 104 L74 84 L80 96 C88 88 92 76 90 62 L101 72 C100 60 104 50 114 44 C106 34 92 34 78 44 L86 18 L70 34 L76 12 Z" fill="'+fill+'" stroke="'+rim+'" stroke-width="1.6" stroke-linejoin="round"/>'+
+    '<circle cx="53" cy="46" r="2.4" fill="'+rim+'"/><circle cx="67" cy="46" r="2.4" fill="'+rim+'"/></svg>';
+}
+const GRANTED4 = ['特别强壮','特别快速','灵体攻击','光环强化'];
+const PET_CUR = {
+  david: { id:'cur-david', name:'毒液领主', hue:265, own:['闪电','冰冷强化'], granted:GRANTED4.slice() },
+  sorstar: null,
+};
+let SHOWROOM = [
+  { id:'d1', name:'巴洛克', hue:18, own:['特别强壮','诅咒'], granted:GRANTED4.slice(), src:'David', date:'2026-12-10' },
+  { id:'d2', name:'毁灭骑士', hue:210, own:['冰冷强化','石肤'], granted:GRANTED4.slice(), src:'David', date:'2026-12-12' },
+];
+function affixHTML(d){
+  return '<div class="affixrow"><span class="affixlab">自带词缀</span>'+
+    d.own.map(a=>'<span class="affix">'+a+'</span>').join('')+
+    '<span class="affixlab">技能赠送（Bind Demon）</span>'+
+    d.granted.map(a=>'<span class="affix granted">'+a+'</span>').join('')+'</div>';
+}
+function buildPet(body){
+  const c = cur(), warlock = c.cls==='术士', pet = PET_CUR[c.key];
+  let h = '<div class="petscroll">';
+  if(!warlock){
+    h += '<div class="emptybox">只有术士能绑定恶魔<br><span style="font-size:12px">'+c.name+' 是'+c.cls+'，陈列室可以浏览，部署需切换到术士角色</span></div>';
+  } else if(pet){
+    h += '<div class="petcard"><div class="petstage"><div class="halo"></div>'+demonSVG(pet.hue,158)+'</div>'+
+      '<div class="petcap">动态全身像 · 美术探针中（占位剪影）</div>'+
+      '<div class="petname">'+pet.name+'</div><div class="petsub">'+c.name+' 当前绑定的恶魔</div>'+
+      affixHTML(pet)+
+      '<div class="petbtns"><button id="petcollect">收藏到陈列室</button></div></div>';
+  } else {
+    h += '<div class="emptybox">尚未绑定恶魔<br><span style="font-size:12px">在游戏里用 Bind Demon 绑定后，这里会出现它的全身像与词缀；也可以从下方陈列室部署一只</span></div>';
+  }
+  h += '<div class="showhead"><span class="t">陈列室</span><span class="n">独立收藏 · 复制语义 · '+SHOWROOM.length+' 只</span></div>';
+  h += SHOWROOM.length
+    ? '<div class="showgrid">'+SHOWROOM.map(d=>
+        '<div class="showcell'+(pet && pet.name===d.name && pet.own.join()===d.own.join() ? ' cur':'')+'" data-demon="'+d.id+'">'+
+        '<div class="stage">'+demonSVG(d.hue,72)+'</div><div class="nm">'+d.name+'</div>'+
+        '<div class="af">'+d.own.join(' · ')+'</div></div>').join('')+'</div>'
+    : '<div class="emptybox">陈列室还是空的<br><span style="font-size:12px">把当前宠物收藏进来，随时部署给任意术士</span></div>';
+  h += '<div class="hintline" style="padding-top:12px">原型演示：毒液领主词缀来自 David 真存档解码，其余为示意数据</div></div>';
+  body.innerHTML = h;
+  const collectBtn = body.querySelector('#petcollect');
+  if(collectBtn) collectBtn.onclick = ()=>{
+    if(SHOWROOM.some(d=> d.name===pet.name && d.own.join()===pet.own.join())){ toast('这只已经在陈列室里了'); return; }
+    SHOWROOM.unshift({ id:'d'+Date.now(), name:pet.name, hue:pet.hue, own:pet.own.slice(), granted:pet.granted.slice(), src:c.name, date:'刚刚' });
+    toast('已收藏「'+pet.name+'」到陈列室，'+c.name+' 身上那只不受影响');
+    buildPet(body);
+  };
+  body.querySelectorAll('[data-demon]').forEach(el=> el.onclick = ()=> demonSheet(body, SHOWROOM.find(d=>d.id===el.dataset.demon)));
+}
+function demonSheet(body, d){
+  const c = cur(), warlock = c.cls==='术士';
+  const w = openSheet(
+    '<div style="text-align:center"><div class="petstage" style="height:150px"><div class="halo"></div>'+demonSVG(d.hue,142)+'</div>'+
+    '<h3 style="color:var(--gold)">'+d.name+'</h3><div class="base">收藏来源 '+d.src+' · '+d.date+'</div>'+affixHTML(d)+'</div>'+
+    '<div class="btns"><button id="d-deploy" class="primary" '+(warlock?'':'disabled style="opacity:.38"')+'>部署到 '+c.name+'</button>'+
+    '<button id="d-del">删除收藏</button></div>'+
+    (warlock? '' : '<div class="hintline" style="padding-top:9px">只有术士能部署绑定恶魔</div>'));
+  const dep = w.querySelector('#d-deploy');
+  if(dep && warlock) dep.onclick = ()=>{
+    const curPet = PET_CUR[c.key];
+    if(curPet && !(curPet.name===d.name && curPet.own.join()===d.own.join())){
+      const w2 = openSheet('<h3>'+c.name+' 已绑定「'+curPet.name+'」</h3><div class="base">部署「'+d.name+'」会替换它。收藏是复制语义，陈列室里这份不会消耗。</div>'+
+        '<div class="btns"><button id="d-keep" class="primary">先收藏当前再部署</button><button id="d-replace">直接部署</button></div>');
+      w2.querySelector('#d-keep').onclick = ()=>{
+        if(!SHOWROOM.some(x=> x.name===curPet.name && x.own.join()===curPet.own.join()))
+          SHOWROOM.unshift({ id:'d'+Date.now(), name:curPet.name, hue:curPet.hue, own:curPet.own.slice(), granted:curPet.granted.slice(), src:c.name, date:'刚刚' });
+        doDeploy(body, d);
+      };
+      w2.querySelector('#d-replace').onclick = ()=> doDeploy(body, d);
+    } else doDeploy(body, d);
+  };
+  w.querySelector('#d-del').onclick = ()=>{
+    const w2 = openSheet('<h3>删除收藏「'+d.name+'」？</h3><div class="base">只删陈列室里这份，角色身上已部署的那只不受影响。</div>'+
+      '<div class="btns"><button id="d-del-yes" class="primary">删除</button><button id="d-del-no">取消</button></div>');
+    w2.querySelector('#d-del-yes').onclick = ()=>{ SHOWROOM = SHOWROOM.filter(x=>x.id!==d.id); closeSheet(); toast('已删除收藏「'+d.name+'」'); buildPet(body); };
+    w2.querySelector('#d-del-no').onclick = closeSheet;
+  };
+}
+function doDeploy(body, d){
+  const c = cur();
+  PET_CUR[c.key] = { id:'cur-'+c.key, name:d.name, hue:d.hue, own:d.own.slice(), granted:d.granted.slice() };
+  closeSheet(); toast('已部署「'+d.name+'」到 '+c.name+'（原型演示，未写存档）'); buildPet(body);
 }
 /* ================= stash ================= */
 function buildStash(scr){
