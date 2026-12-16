@@ -1,3 +1,4 @@
+import { Chronicle } from './chronicle';
 import {
   GD,
   vaultNameProblem,
@@ -263,6 +264,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 }
 
 export class Store {
+  readonly chronicle = new Chronicle(this);
   platform: Platform;
   readonly options: StoreOptions;
   folder?: string;
@@ -460,6 +462,7 @@ export class Store {
   }
 
   async openFolder(folder: string) {
+    this.chronicle.reset();
     this.busy = true;
     this.emit();
     try {
@@ -1764,6 +1767,7 @@ export class Store {
     if (!this.platform.canWrite && this.platform.id === 'demo') {
       // demo still "writes" to memory so the flow can be tried end to end
     }
+    this.chronicle.reset();
     this.busy = true;
     this.emit();
     try {

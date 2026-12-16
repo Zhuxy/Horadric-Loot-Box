@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { STASH_PAGE_COUNT, StashTabType, canStack, itemBytes, itemName, slotCodes, stackCount, type D2Item } from '../../src/core';
+import { Quality, STASH_PAGE_COUNT, StashTabType, canStack, itemBytes, itemName, slotCodes, stackCount, type D2Item } from '../../src/core';
+import { chronicleRowForItem } from '../../src/core/chronicleCatalog';
 import { desc, docLabel } from '../../src/state/store';
 import { useStore } from '../../src/ui/context';
 import { isTauri } from '../../src/platform/tauri';
@@ -38,14 +39,18 @@ export function ItemSheet({
   charId,
   onClose,
   afterChange,
+  onOpenChronicle,
 }: {
   selected: ItemRef | null;
   activeLoc?: ItemLoc;
   charId?: string;
   onClose: () => void;
   afterChange: () => void;
+  onOpenChronicle?: (key: string) => void;
 }) {
   const store = useStore();
+  const chronicle = useSyncExternalStore(store.chronicle.subscribe, store.chronicle.getSnapshot, store.chronicle.getSnapshot);
+  const chronicleNoteId = useId();
   const [moving, setMoving] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -121,6 +126,14 @@ export function ItemSheet({
   if (!selected || !item || !loc || !d) return <Sheet open={false} onClose={close}>{null}</Sheet>;
 
   const couldEquip = slotCodes(item).size > 0;
+  const chronicleSupported = store.platform.id === 'tauri' || Boolean(store.platform.readChronicleGroup);
+  const chronicleRow = loc.kind === 'grid' && loc.area === 'inventory' ? chronicleRowForItem(item) : undefined;
+  const showChronicle =
+    chronicleSupported &&
+    loc.kind === 'grid' &&
+    loc.area === 'inventory' &&
+    Boolean(chronicleRow || item.quality === Quality.Unique || item.quality === Quality.Set);
+  const chronicleCanWrite = Boolean(chronicle.canWrite);
 
   const toTray = () => {
     if (!tray) {
@@ -320,6 +333,48 @@ export function ItemSheet({
           <button disabled={busy} onClick={doExport}>
             导出 .d2i
           </button>
+          {showChronicle && (
+            <>
+              {chronicleRow && onOpenChronicle && (
+                <button type="button" className="m-wide" disabled={busy} onClick={() => onOpenChronicle(chronicleRow.key)}>
+                  在编年史中查看
+                </button>
+              )}
+              {!chronicleRow ? (
+                <button type="button" className="m-wide" disabled>
+                  存入编年史（暂不支持此物品）
+                </button>
+              ) : !item.identified ? (
+                <button type="button" className="m-wide" disabled>
+                  存入编年史（未鉴定）
+                </button>
+              ) : !chronicleCanWrite ? (
+                <>
+                  <button
+                    type="button"
+                    className="m-wide"
+                    disabled
+                    aria-describedby={chronicleNoteId}
+                    title={chronicle.reason}
+                  >
+                    存入编年史（只读）
+                  </button>
+                  <div id={chronicleNoteId} className="m-sheet-base m-wide">
+                    {chronicle.reason}
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="m-primary m-wide"
+                  disabled={busy}
+                  onClick={() => onOpenChronicle?.(chronicleRow.key)}
+                >
+                  存入或交换到编年史…
+                </button>
+              )}
+            </>
+          )}
           {confirmDel ? (
             <button className="m-danger m-wide" disabled={busy} onClick={doDelete}>
               确认删除？（备份保留）

@@ -3,7 +3,7 @@ import type { ArtInfo } from '../art';
 import { open } from '@tauri-apps/plugin-dialog';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
-import type { BackupResult, Platform, SaveFileEntry } from './types';
+import type { ChronicleGroup, BackupResult, Platform, SaveFileEntry } from './types';
 
 let pending: Update | null = null;
 
@@ -15,6 +15,12 @@ export const tauriPlatform: Platform = {
   async pickFolder() {
     const r = await open({ directory: true, multiple: false, title: 'Choose your Diablo II: Resurrected save folder' });
     return typeof r === 'string' ? r : null;
+  },
+  async readChronicleGroup(folder, mode, hardcore, character) {
+    const group = await invoke<ChronicleGroup>('read_chronicle_group', { folder, mode, hardcore, character });
+    const bytes = (value: ArrayLike<number> | null) => value === null ? null : new Uint8Array(value);
+    return { ...group, stash: new Uint8Array(group.stash), character: bytes(group.character),
+      side: bytes(group.side), pages: bytes(group.pages) };
   },
   listSaves: (folder) => invoke<SaveFileEntry[]>('list_saves', { folder }),
   readFile: async (path) => new Uint8Array(await invoke<number[]>('read_file', { path })),

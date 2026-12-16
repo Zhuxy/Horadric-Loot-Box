@@ -27,6 +27,7 @@ export interface Platform {
   /** Likely D2R save folders on this machine (Windows Saved Games, Proton/Wine prefixes on Linux). */
   detectSaveFolders(): Promise<string[]>;
   pickFolder(): Promise<string | null>;
+  readChronicleGroup?(folder: string, mode: 2 | 3, hardcore: boolean, character: string | null): Promise<ChronicleGroup>;
   listSaves(folder: string): Promise<SaveFileEntry[]>;
   readFile(path: string): Promise<Uint8Array>;
   /** Writes via a temporary file + rename so a crash never leaves a half-written save. */
@@ -65,4 +66,16 @@ export interface UpdateBackend {
   check(): Promise<UpdateInfo | null>;
   /** Downloads and installs the update found by `check`, then restarts the app. */
   install(onProgress: (done: number, total?: number) => void): Promise<void>;
+}
+
+/** 原生端只读绑定后的相对路径与字节。null 仅代表已核实缺失。 */
+export interface ChronicleGroup {
+  root: string;
+  base: string;
+  stash_path: string;
+  character_path: string | null;
+  character: Uint8Array | null;
+  stash: Uint8Array;
+  side: Uint8Array | null;
+  pages: Uint8Array | null;
 }

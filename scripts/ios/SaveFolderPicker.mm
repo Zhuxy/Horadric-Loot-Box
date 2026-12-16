@@ -565,6 +565,40 @@ static NSString *HLBExportScanErrorMessage(HLBScanResult scan) {
 
 /// Replaces `workspace` with the picked D2R Mobile `save` folder while excluding any Vault or temp
 /// entries. Returns "ok:<count>" or "error:<message>".
+// SWVT 只随授权导入原样复制。未放行前导出不得新建、覆盖或遗漏不同版本的侧文件。
+static NSString *HLBCheckChroniclePair(NSURL *root, NSURL *other) {
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSArray<NSURL *> *entries = [fm contentsOfDirectoryAtURL:root includingPropertiesForKeys:nil options:0 error:nil];
+  if (!entries) return @"无法核实编年史侧文件访问权限。";
+  for (NSURL *entry in entries) {
+    if (![entry.pathExtension.lowercaseString isEqualToString:@"swvault"]) continue;
+    NSString *base = entry.lastPathComponent.stringByDeletingPathExtension;
+    NSArray *names = @[@"ModernSharedStashSoftCoreV2", @"ModernSharedStashHardCoreV2",
+                       @"SharedStashSoftCoreV2", @"SharedStashHardCoreV2"];
+    NSString *file = [base stringByAppendingPathExtension:@"d2i"];
+    NSURL *dir = [root URLByAppendingPathComponent:base];
+    NSURL *flat = [root URLByAppendingPathComponent:file];
+    NSURL *nested = [dir URLByAppendingPathComponent:file];
+    if (![names containsObject:base] || ![entry.pathExtension isEqualToString:@"swvault"] ||
+        HLBIsSymlinkAtURL(entry) || HLBIsSymlinkAtURL(dir) || HLBIsSymlinkAtURL(flat) || HLBIsSymlinkAtURL(nested) ||
+        HLBEntryExistsAtURL(flat) == HLBEntryExistsAtURL(nested)) return @"编年史侧文件与共享仓库无法唯一配对。";
+    struct stat sideStat;
+    if (lstat(entry.path.fileSystemRepresentation, &sideStat) != 0 || !S_ISREG(sideStat.st_mode) ||
+        sideStat.st_nlink != 1 || sideStat.st_size > 1054728)
+      return @"编年史侧文件不可读或超出大小上限。";
+    if (other) {
+      NSURL *peer = [other URLByAppendingPathComponent:entry.lastPathComponent];
+      NSURL *paired = [other URLByAppendingPathComponent:HLBEntryExistsAtURL(flat) ? file : [base stringByAppendingPathComponent:file]];
+      struct stat peerStat;
+      if (lstat(peer.path.fileSystemRepresentation, &peerStat) != 0 || !S_ISREG(peerStat.st_mode) ||
+          peerStat.st_nlink != 1 || peerStat.st_size != sideStat.st_size ||
+          !HLBEntryExistsAtURL(paired) || ![fm contentsEqualAtPath:entry.path andPath:peer.path])
+        return @"编年史侧文件缺失、不同或目录不匹配，当前只读，已取消导出。";
+    }
+  }
+  return nil;
+}
+
 static NSString *HLBImportSaveFolderWithBackupRoot(NSURL *selected, NSURL *workspace, NSURL *backupBase) {
   if (HLBIsAppOwnedFolder(selected, workspace)) {
     return @"error:所选文件夹是 App 自身的工作区或内置目录，不需要导入，请选择 D2R Mobile 的 save 文件夹。";
@@ -590,7 +624,7 @@ static NSString *HLBImportSaveFolderWithBackupRoot(NSURL *selected, NSURL *works
   [coordinator coordinateReadingItemAtURL:selected options:0 error:&coordinateError byAccessor:^(NSURL *readURL) {
     NSInteger scannedSaves = 0;
     HLBScanResult scan = HLBScanSaveFolder(readURL, &scannedSaves);
-    problem = HLBImportScanErrorMessage(scan);
+    problem = HLBImportScanErrorMessage(scan) ?: HLBCheckChroniclePair(readURL, nil);
     if (problem) return;
     if (![fm createDirectoryAtURL:staged withIntermediateDirectories:YES attributes:nil error:&copyError]) return;
     HLBCopyFilteredSaveTree(readURL, staged, &copiedSaves, &copyError);
@@ -746,6 +780,9 @@ static NSString *HLBExportSaveFolderWithBackupRoot(NSURL *workspace, NSURL *sele
       return;
     }
 
+    failureMessage = HLBCheckChroniclePair(workspace, writeURL) ?: HLBCheckChroniclePair(writeURL, workspace);
+    if (failureMessage) return;
+
     NSString *rootCompPath = HLBComparablePath(writeURL);
     if (!rootCompPath.length) {
       failureMessage = @"无法解析所选目标目录路径，已取消导出。";
@@ -803,6 +840,13 @@ static NSString *HLBExportSaveFolderWithBackupRoot(NSURL *workspace, NSURL *sele
         }
       }
 
+      if ([leaf.pathExtension.lowercaseString isEqualToString:@"swvault"]) {
+        if (item.components.count != 1 || !dstExists || ![item.data isEqualToData:[NSData dataWithContentsOfURL:dstFile]]) {
+          failureMessage = @"编年史侧文件只读，已取消导出。";
+          return;
+        }
+        continue;
+      }
       // Preserve game-updated sidecars/settings (.ctl, .d2s.meta, Settings.json, etc.) in target.
       if (!item.isManagedSaveFile && dstExists) {
         continue;

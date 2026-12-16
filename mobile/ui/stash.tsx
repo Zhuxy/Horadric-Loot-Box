@@ -19,6 +19,7 @@ export function StashScreen({
   sharedTab,
   onSharedTab,
   onGold,
+  onOpenChronicle,
 }: {
   charId?: string;
   onChar: (id: string) => void;
@@ -31,8 +32,10 @@ export function StashScreen({
   sharedTab: number;
   onSharedTab: (tab: number) => void;
   onGold: (ref: GoldRef) => void;
+  onOpenChronicle?: () => void;
 }) {
   const store = useStore();
+  const canOpenChronicle = Boolean(onOpenChronicle && (store.platform.id === 'tauri' || store.platform.readChronicleGroup));
   const chars = characterDocs(store);
   const stashes = stashDocs(store);
   const current = charId ? (store.docs.get(charId)?.doc as D2Character | undefined) : undefined;
@@ -60,6 +63,11 @@ export function StashScreen({
         <button className={segment === 'shared' ? 'on' : ''} onClick={() => onSegment('shared')}>
           共享仓库
         </button>
+        {canOpenChronicle && (
+          <button type="button" className="m-chronicle-open" aria-haspopup="dialog" onClick={onOpenChronicle}>
+            编年史
+          </button>
+        )}
       </div>
 
       {segment === 'personal' ? (

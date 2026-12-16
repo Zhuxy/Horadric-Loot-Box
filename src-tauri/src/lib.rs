@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 mod art;
+mod chronicle;
 
 const SAVE_DIR_NAME: &str = "Diablo II Resurrected";
 
@@ -281,6 +282,7 @@ async fn ios_sync(app: AppHandle, mode: i32) -> Result<Option<String>, String> {
     };
     let path = std::ffi::CString::new(workspace.to_string_lossy().as_bytes()).map_err(err)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _access = chronicle::exclusive()?;
         let (sender, receiver) = std::sync::mpsc::channel();
         let context = Box::into_raw(Box::new(sender)) as *mut std::ffi::c_void;
         unsafe { hlb_sync_save_folder(mode, path.as_ptr(), ios_sync_callback, context) };
@@ -384,7 +386,18 @@ fn list_saves(folder: String) -> Result<Vec<SaveFileEntry>, String> {
         .filter_map(|p| entry_for(p))
         .collect();
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    chronicle::bind(&dir);
     Ok(out)
+}
+
+#[tauri::command]
+fn read_chronicle_group(
+    folder: String,
+    mode: u8,
+    hardcore: bool,
+    character: Option<String>,
+) -> Result<chronicle::Group, String> {
+    chronicle::read_group(folder, mode, hardcore, character)
 }
 
 #[tauri::command]
@@ -415,6 +428,7 @@ fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
 
 #[tauri::command]
 fn write_file_atomic(path: String, data: Vec<u8>) -> Result<(), String> {
+    let _access = chronicle::exclusive()?;
     let p = PathBuf::from(&path);
     if is_swpage(&p) {
         // the extra-pages sidecar may be created on first use (the game creates it the same
@@ -620,6 +634,7 @@ fn prune_snapshots(root: &Path, entries: &mut Vec<BackupManifestEntry>) {
 /// pre-import state is easy to find.
 #[tauri::command]
 fn backup_folder(app: AppHandle, folder: String, kind: String) -> Result<BackupResult, String> {
+    let _access = chronicle::exclusive()?;
     let src = PathBuf::from(&folder);
     if !src.is_dir() {
         return Ok(BackupResult { skipped: true, dir: None, files: 0, bytes: 0 });
@@ -1154,6 +1169,7 @@ fn delete_character_files(src: &Path, backup_dir: &Path) -> Result<Vec<PathBuf>,
 /// can still be undone by hand. Refused while the game is running.
 #[tauri::command]
 fn delete_character(app: AppHandle, path: String) -> Result<String, String> {
+    let _access = chronicle::exclusive()?;
     if is_game_running() {
         return Err(
             "Diablo II: Resurrected is running. Close it before deleting a character.".into(),
@@ -1252,6 +1268,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             detect_save_folders,
             list_saves,
+            read_chronicle_group,
             read_file,
             write_file_atomic,
             backup_folder,

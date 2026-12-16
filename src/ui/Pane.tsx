@@ -1,6 +1,7 @@
 import { Suspense, lazy, useState } from 'react';
 import { searchMatcher, type D2Item } from '../core';
 import { TRADE_ID, desc, docLabel } from '../state/store';
+import { ChronicleView } from './ChronicleView';
 import { CharacterView } from './CharacterView';
 import { useStore, docDrag } from './context';
 import { ImportDialog } from './ImportDialog';
@@ -15,6 +16,7 @@ export function Pane({ pane }: { pane: 0 | 1 }) {
   const state = store.panes[pane];
   const entry = state.docId ? store.docs.get(state.docId) : undefined;
   const [query, setQuery] = useState('');
+  const [chronicleOpen, setChronicleOpen] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const test = searchMatcher(query);
   const matches = test ? (i: D2Item) => test(desc(i).search) : undefined;
@@ -80,7 +82,12 @@ export function Pane({ pane }: { pane: 0 | 1 }) {
             </optgroup>
           ))}
         </select>
-        <div className="relative ml-auto w-44">
+        {store.platform.id === 'tauri' && typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac') && (
+          <button className="chronicle-open" aria-haspopup="dialog" onClick={() => setChronicleOpen(true)}>
+            编年史
+          </button>
+        )}
+        <div className="relative ml-auto w-44 min-w-0">
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -134,6 +141,9 @@ export function Pane({ pane }: { pane: 0 | 1 }) {
           <VaultView docId={entry.id} vault={entry.doc!} pane={pane} query={query} />
         )}
       </div>
+      {chronicleOpen && (
+        <ChronicleView key={store.folder} initialId={entry?.id} onClose={() => setChronicleOpen(false)} />
+      )}
       {showImport && entry?.doc && <ImportDialog pane={pane} onClose={() => setShowImport(false)} />}
     </div>
   );

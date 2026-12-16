@@ -26,6 +26,7 @@ import { flushSave, getLastSavedAt, scheduleSave } from './mobileStore';
 import { Toasts } from './parts';
 import { SettingsScreen } from './settings';
 import { StashScreen } from './stash';
+import { ChronicleScreen } from './Chronicle';
 import { TrayDrawer, TrayHandle } from './tray';
 import { VaultScreen } from './vault';
 
@@ -58,6 +59,8 @@ export function MobileApp() {
   const [trayOpen, setTrayOpen] = useState(false);
   const [itemRef, setItemRef] = useState<ItemRef | null>(null);
   const [goldFrom, setGoldFrom] = useState<GoldRef | null>(null);
+  const [chronicleOpen, setChronicleOpen] = useState(false);
+  const [chronicleInitialKey, setChronicleInitialKey] = useState<string | undefined>();
 
   const chars = characterDocs(store);
   const currentId = (charId && chars.some((c) => c.id === charId) ? charId : chars[0]?.id) || undefined;
@@ -137,10 +140,13 @@ export function MobileApp() {
 
   // iOS can kill the app at any time: flush the debounced write when it goes to the background.
   useEffect(() => {
+    const chronicleBusy = () => ['committing', 'recovering'].includes(store.chronicle.getSnapshot().phase);
     const save = () => {
-      if (document.visibilityState === 'hidden') void flushSave(store);
+      if (document.visibilityState === 'hidden' && !chronicleBusy()) void flushSave(store);
     };
-    const unload = () => void flushSave(store);
+    const unload = () => {
+      if (!chronicleBusy()) void flushSave(store);
+    };
     document.addEventListener('visibilitychange', save);
     window.addEventListener('pagehide', unload);
     return () => {
@@ -250,6 +256,10 @@ export function MobileApp() {
         sharedTab={sharedTab}
         onSharedTab={setSharedTab}
         onGold={setGoldFrom}
+        onOpenChronicle={() => {
+          setChronicleInitialKey(undefined);
+          setChronicleOpen(true);
+        }}
       />
     );
   } else if (tab === 2) {
@@ -273,7 +283,7 @@ export function MobileApp() {
   return (
     <DragContext.Provider value={drag}>
       <div className="m-app">
-        <header className="m-header">
+        <header className="m-header" aria-hidden={chronicleOpen || undefined}>
           {tab === 0 && charView === 'detail' && (
             <button className="m-back" onClick={() => setCharView('list')} aria-label="返回角色列表">
               ‹
@@ -299,12 +309,12 @@ export function MobileApp() {
           </div>
         </header>
 
-        <main className="m-main">
+        <main className="m-main" aria-hidden={chronicleOpen || undefined}>
           <div className="m-screen on">{content}</div>
           <TrayHandle onOpen={() => setTrayOpen(true)} />
         </main>
 
-        <nav className="m-tabs">
+        <nav className="m-tabs" aria-hidden={chronicleOpen || undefined}>
           {TABS.map((t, i) => (
             <button key={t.label} className={tab === i ? 'on' : ''} onClick={() => goTab(i as Tab)}>
               <span className="m-ic">{t.icon}</span>
@@ -314,7 +324,30 @@ export function MobileApp() {
         </nav>
 
         <TrayDrawer open={trayOpen} onClose={() => setTrayOpen(false)} stackMode={activeLoc?.kind === 'stack'} />
-        <ItemSheet selected={itemRef} activeLoc={activeLoc} charId={currentId} onClose={() => setItemRef(null)} afterChange={afterChange} />
+        <ItemSheet
+          selected={itemRef}
+          activeLoc={activeLoc}
+          charId={currentId}
+          onClose={() => setItemRef(null)}
+          afterChange={afterChange}
+          onOpenChronicle={(key) => {
+            setItemRef(null);
+            setChronicleInitialKey(key);
+            setChronicleOpen(true);
+          }}
+        />
+        {chronicleOpen && (
+          <ChronicleScreen
+            key={store.folder ?? 'chronicle'}
+            initialCharId={currentId}
+            initialSharedId={sharedDocId}
+            initialKey={chronicleInitialKey}
+            onClose={() => {
+              setChronicleOpen(false);
+              setChronicleInitialKey(undefined);
+            }}
+          />
+        )}
         {filterOpen && <FilterSheet filter={filter} onApply={setFilter} onClose={() => setFilterOpen(false)} />}
         {goldFrom && <GoldSheet from={goldFrom} charId={currentId} onClose={() => setGoldFrom(null)} afterChange={afterChange} />}
         <ImportFlow afterChange={afterChange} />
