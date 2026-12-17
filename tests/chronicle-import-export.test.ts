@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 // 用 Foundation 运行真实选择器的无界面入口。所有输入均在隔离目录中合成。
-it.skipIf(process.platform !== 'darwin')('导入保留目录，导出拒绝侧文件差异和首次创建', () => {
+it.skipIf(process.platform !== 'darwin')('导入和导出全量覆盖，包含侧文件首次创建、替换与删除', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hlb-chronicle-test-')));
   try {
     const harness = join(root, 'picker.mm');
@@ -42,7 +42,9 @@ int main(int argc, char **argv) {
     writeFileSync(join(source, side), empty);
     const run = (mode: string, a: string, b: string) =>
       execFileSync(binary, [mode, a, b, join(root, 'snapshots')], { encoding: 'utf8' });
+    writeFileSync(join(workspace, 'old.ctl'), 'old');
     expect(run('import', source, workspace)).toMatch(/^ok:/);
+    expect(existsSync(join(workspace, 'old.ctl'))).toBe(false);
     expect(readFileSync(join(workspace, page))).toEqual(stash);
     expect(readFileSync(join(workspace, side))).toEqual(empty);
     expect(run('export', workspace, source)).toMatch(/^ok:/);
@@ -50,11 +52,19 @@ int main(int argc, char **argv) {
     const changed = Buffer.from(empty);
     changed[4] = 2;
     writeFileSync(join(source, side), changed);
-    expect(run('export', workspace, source)).toMatch(/^error:.*编年史/);
-    expect(readFileSync(join(source, side))).toEqual(changed);
+    expect(run('export', workspace, source)).toMatch(/^ok:/);
+    expect(readFileSync(join(source, side))).toEqual(empty);
     rmSync(join(source, side));
-    expect(run('export', workspace, source)).toMatch(/^error:.*编年史/);
+    expect(run('export', workspace, source)).toMatch(/^ok:/);
+    expect(readFileSync(join(source, side))).toEqual(empty);
+    rmSync(join(workspace, side));
+    mkdirSync(join(source, 'Obsolete'));
+    writeFileSync(join(source, 'Obsolete', 'old.ctl'), 'old');
+    writeFileSync(join(source, 'Obsolete.d2i'), stash);
+    expect(run('export', workspace, source)).toMatch(/^ok:/);
     expect(existsSync(join(source, side))).toBe(false);
+    expect(existsSync(join(source, 'Obsolete'))).toBe(false);
+    expect(existsSync(join(source, 'Obsolete.d2i'))).toBe(false);
     expect(readFileSync(join(source, page))).toEqual(stash);
   } finally {
     rmSync(root, { recursive: true, force: true });

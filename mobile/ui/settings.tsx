@@ -61,6 +61,7 @@ export function SettingsScreen({ afterChange }: { afterChange: () => void }) {
 
   const exportSaves = async () => {
     if (!tauri) return;
+    if (!window.confirm('导出会用本 App 的 save 全量覆盖所选 save，包括角色、共享仓库、编年史侧文件和设置。仅目标存在的游戏文件会被删除。请先退出游戏并确认备份，继续吗？')) return;
     setBusy('export');
     try {
       await flushOrThrow();
@@ -119,7 +120,7 @@ export function SettingsScreen({ afterChange }: { afterChange: () => void }) {
         tag={tauri ? undefined : { text: '仅真机' }}
       >
         <div className="m-setstats">文件 › 我的 iPhone › Horadric Loot Box › save</div>
-        <div className="m-sethint">导入和导出都请进入并选中 D2R Mobile 的 save 文件夹本身（不要选它的上层目录）；如个人仓库有未完成翻页，请先回到 D2R Mobile 完成翻页并退出游戏再同步。Horadric Vault 与托盘独立保存在 HoradricLootBox-Vaults，不会混入游戏存档。</div>
+        <div className="m-sethint">导入全量替换本 App 存档，导出全量替换游戏存档。请进入并选中 D2R Mobile 的 save 文件夹本身（不要选它的上层目录）；如个人仓库有未完成翻页，请先回到 D2R Mobile 完成翻页并退出游戏再同步。Horadric Vault 与托盘独立保存在 HoradricLootBox-Vaults，不会混入游戏存档。</div>
         <button className="m-btn m-btn-gold" disabled={!!busy || !tauri} onClick={importSaves}>
           {busy === 'import' ? '导入中…' : '从 D2R Mobile 导入 save'}
         </button>

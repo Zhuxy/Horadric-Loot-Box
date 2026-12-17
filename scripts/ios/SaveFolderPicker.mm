@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #include <sys/stat.h>
 #include <stdlib.h>
+#include <unistd.h>
 #ifndef HLB_PICKER_NO_UI
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -449,7 +450,6 @@ static BOOL HLBSnapshotTargetTree(NSURL *srcDir, NSURL *dstDir, NSError **error)
 @interface HLBExportPlanItem : NSObject
 @property(nonatomic, copy) NSArray<NSString *> *components;
 @property(nonatomic, strong) NSData *data;
-@property(nonatomic, assign) BOOL isManagedSaveFile;
 @property(nonatomic, assign) BOOL isSaveCounted;
 @end
 
@@ -484,7 +484,11 @@ static BOOL HLBCollectExportPlan(NSURL *srcDir, NSArray<NSString *> *prefix, NSM
   for (NSURL *entry in entries) {
     NSString *name = entry.lastPathComponent;
     if (HLBSkipName(name)) continue;
-    if (HLBIsSymlinkAtURL(entry)) continue;
+    if (HLBIsSymlinkAtURL(entry)) {
+      if (error) *error = [NSError errorWithDomain:@"HLBSaveSync" code:1003
+        userInfo:@{NSLocalizedDescriptionKey: @"工作区包含符号链接，无法完整导出。"}];
+      return NO;
+    }
 
     NSNumber *isSymlink = nil;
     [entry getResourceValue:&isSymlink forKey:NSURLIsSymbolicLinkKey error:nil];
@@ -514,7 +518,6 @@ static BOOL HLBCollectExportPlan(NSURL *srcDir, NSArray<NSString *> *prefix, NSM
     HLBExportPlanItem *item = [HLBExportPlanItem new];
     item.components = nextComponents;
     item.data = data;
-    item.isManagedSaveFile = HLBIsManagedSaveFileName(name);
     item.isSaveCounted = HLBIsSaveName(name);
     [plan addObject:item];
   }
@@ -563,10 +566,8 @@ static NSString *HLBExportScanErrorMessage(HLBScanResult scan) {
   return @"导出目标验证失败，已取消导出，请重新选择。";
 }
 
-/// Replaces `workspace` with the picked D2R Mobile `save` folder while excluding any Vault or temp
-/// entries. Returns "ok:<count>" or "error:<message>".
-// SWVT 只随授权导入原样复制。未放行前导出不得新建、覆盖或遗漏不同版本的侧文件。
-static NSString *HLBCheckChroniclePair(NSURL *root, NSURL *other) {
+// 只检查来源目录内的关联，整组复制无需目标已有同一份侧文件。
+static NSString *HLBCheckChroniclePair(NSURL *root) {
   NSFileManager *fm = NSFileManager.defaultManager;
   NSArray<NSURL *> *entries = [fm contentsOfDirectoryAtURL:root includingPropertiesForKeys:nil options:0 error:nil];
   if (!entries) return @"无法核实编年史侧文件访问权限。";
@@ -586,15 +587,7 @@ static NSString *HLBCheckChroniclePair(NSURL *root, NSURL *other) {
     if (lstat(entry.path.fileSystemRepresentation, &sideStat) != 0 || !S_ISREG(sideStat.st_mode) ||
         sideStat.st_nlink != 1 || sideStat.st_size > 1054728)
       return @"编年史侧文件不可读或超出大小上限。";
-    if (other) {
-      NSURL *peer = [other URLByAppendingPathComponent:entry.lastPathComponent];
-      NSURL *paired = [other URLByAppendingPathComponent:HLBEntryExistsAtURL(flat) ? file : [base stringByAppendingPathComponent:file]];
-      struct stat peerStat;
-      if (lstat(peer.path.fileSystemRepresentation, &peerStat) != 0 || !S_ISREG(peerStat.st_mode) ||
-          peerStat.st_nlink != 1 || peerStat.st_size != sideStat.st_size ||
-          !HLBEntryExistsAtURL(paired) || ![fm contentsEqualAtPath:entry.path andPath:peer.path])
-        return @"编年史侧文件缺失、不同或目录不匹配，当前只读，已取消导出。";
-    }
+
   }
   return nil;
 }
@@ -624,7 +617,7 @@ static NSString *HLBImportSaveFolderWithBackupRoot(NSURL *selected, NSURL *works
   [coordinator coordinateReadingItemAtURL:selected options:0 error:&coordinateError byAccessor:^(NSURL *readURL) {
     NSInteger scannedSaves = 0;
     HLBScanResult scan = HLBScanSaveFolder(readURL, &scannedSaves);
-    problem = HLBImportScanErrorMessage(scan) ?: HLBCheckChroniclePair(readURL, nil);
+    problem = HLBImportScanErrorMessage(scan) ?: HLBCheckChroniclePair(readURL);
     if (problem) return;
     if (![fm createDirectoryAtURL:staged withIntermediateDirectories:YES attributes:nil error:&copyError]) return;
     HLBCopyFilteredSaveTree(readURL, staged, &copiedSaves, &copyError);
@@ -721,8 +714,7 @@ static NSString *HLBRollbackExportWrites(NSFileManager *fm, NSArray<HLBExportUnd
 
 /// Validates that `selected` (as delivered to the write coordinator) is a genuine D2R Mobile
 /// `save` folder itself (not an upper-level directory, mixed wrapper, symlinked path, or
-/// unverifiable folder), snapshots target saves to disk before overwriting, preserves existing
-/// target sidecar/settings files, and writes edited saves with full rollback on mid-export failure.
+/// unverifiable folder), then mirrors all game files with a rollback snapshot.
 static NSString *HLBExportSaveFolderWithBackupRoot(NSURL *workspace, NSURL *selected, NSURL *exportBackupBase) {
   if (!exportBackupBase) return @"error:无法定位可取回的恢复快照目录，已取消导出。";
   if (HLBHasDirectSaveSubdir(workspace)) {
@@ -774,13 +766,19 @@ static NSString *HLBExportSaveFolderWithBackupRoot(NSURL *workspace, NSURL *sele
     // Re-validate the exact directory URL delivered by NSFileCoordinator inside the write lock.
     NSInteger targetSaves = 0;
     HLBScanResult scan = HLBScanSaveFolder(writeURL, &targetSaves);
+    // 首次导出可选空 save，仍拒绝无法识别的非空目录。
+    if (scan == HLBScanNoSaves && HLBIsSaveDirName(writeURL.lastPathComponent)) {
+      NSArray *contents = [fm contentsOfDirectoryAtURL:writeURL includingPropertiesForKeys:nil
+                                            options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+      if (contents && contents.count == 0) scan = HLBScanOK;
+    }
     NSString *scanErr = HLBExportScanErrorMessage(scan);
     if (scanErr) {
       failureMessage = scanErr;
       return;
     }
 
-    failureMessage = HLBCheckChroniclePair(workspace, writeURL) ?: HLBCheckChroniclePair(writeURL, workspace);
+    failureMessage = HLBCheckChroniclePair(workspace);
     if (failureMessage) return;
 
     NSString *rootCompPath = HLBComparablePath(writeURL);
@@ -819,7 +817,7 @@ static NSString *HLBExportSaveFolderWithBackupRoot(NSURL *workspace, NSURL *sele
 
       NSString *leaf = item.components.lastObject;
       NSURL *dstFile = [cur URLByAppendingPathComponent:leaf isDirectory:NO];
-      BOOL dstExists = NO;
+
       if (!missingAncestor) {
         if (HLBIsSymlinkAtURL(dstFile)) {
           failureMessage = [NSString stringWithFormat:@"目标文件 %@ 是符号链接，已取消导出以防写到目录外。", leaf];
@@ -836,32 +834,36 @@ static NSString *HLBExportSaveFolderWithBackupRoot(NSURL *workspace, NSURL *sele
             failureMessage = @"目标文件路径解析到了选中目录之外，已取消导出。";
             return;
           }
-          dstExists = YES;
+
         }
       }
 
-      if ([leaf.pathExtension.lowercaseString isEqualToString:@"swvault"]) {
-        if (item.components.count != 1 || !dstExists || ![item.data isEqualToData:[NSData dataWithContentsOfURL:dstFile]]) {
-          failureMessage = @"编年史侧文件只读，已取消导出。";
-          return;
-        }
-        continue;
-      }
-      // Preserve game-updated sidecars/settings (.ctl, .d2s.meta, Settings.json, etc.) in target.
-      if (!item.isManagedSaveFile && dstExists) {
-        continue;
-      }
       [writes addObject:item];
     }
 
     // Persist a complete recoverable snapshot of the target save directory BEFORE the first write.
     NSError *snapErr = nil;
-    if (![fm createDirectoryAtURL:backupBatch withIntermediateDirectories:YES attributes:nil error:&snapErr] ||
+    if (![fm createDirectoryAtURL:snapshotDir withIntermediateDirectories:YES attributes:nil error:&snapErr] ||
         !HLBSnapshotTargetTree(writeURL, snapshotDir, &snapErr)) {
       failureMessage = [NSString stringWithFormat:@"导出前备份目标存档失败（%@），已取消写入。", snapErr.localizedDescription ?: @"无法创建备份"];
       return;
     }
 
+    // 仅清理已进入快照的普通游戏文件。隐藏项、宝库、链接及临时文件不参与。
+    NSMutableSet<NSString *> *wanted = [NSMutableSet set];
+    for (HLBExportPlanItem *item in writes) {
+      NSString *key = [NSString pathWithComponents:item.components].precomposedStringWithCanonicalMapping.lowercaseString;
+      if ([wanted containsObject:key]) {
+        failureMessage = @"来源存档中存在同名或仅大小写不同的路径，已取消导出。";
+        return;
+      }
+      [wanted addObject:key];
+    }
+    NSArray<NSString *> *previous = [fm subpathsOfDirectoryAtPath:snapshotDir.path error:&snapErr];
+    if (!previous) {
+      failureMessage = @"无法核实目标快照，已取消导出。";
+      return;
+    }
     NSMutableArray<HLBExportUndoEntry *> *writtenJournal = [NSMutableArray array];
     NSMutableArray<NSURL *> *createdDirs = [NSMutableArray array];
 
@@ -924,6 +926,50 @@ static NSString *HLBExportSaveFolderWithBackupRoot(NSURL *workspace, NSURL *sele
       undo.oldData = oldData;
       [writtenJournal addObject:undo];
       if (item.isSaveCounted) exportedSaves++;
+    }
+
+    // 全部新文件写成功后再移除多余文件，清理失败时一并回滚。
+    NSMutableArray<NSURL *> *dirs = [NSMutableArray array];
+    for (NSString *relative in previous) {
+      if ([wanted containsObject:relative.precomposedStringWithCanonicalMapping.lowercaseString]) continue;
+      NSURL *backup = [snapshotDir URLByAppendingPathComponent:relative];
+      NSURL *dst = [writeURL URLByAppendingPathComponent:relative];
+      BOOL directory = NO;
+      [fm fileExistsAtPath:backup.path isDirectory:&directory];
+      if (directory) {
+        [dirs addObject:dst];
+        continue;
+      }
+      NSError *removeError = nil;
+      NSData *original = [NSData dataWithContentsOfURL:backup options:0 error:&removeError];
+      struct stat st;
+      if (!original || !HLBPathIsSameOrInside(HLBComparablePath(dst), rootCompPath) ||
+          lstat(dst.path.fileSystemRepresentation, &st) != 0 || !S_ISREG(st.st_mode) ||
+          ![fm contentsEqualAtPath:backup.path andPath:dst.path] || unlink(dst.path.fileSystemRepresentation) != 0) {
+        NSString *rb = HLBRollbackExportWrites(fm, writtenJournal, createdDirs);
+        keepSnapshot = YES;
+        failureMessage = [NSString stringWithFormat:@"清理旧文件 %@ 失败，%@。原始快照保留在 %@。",
+                          relative, rb ?: @"已回滚本次写入", snapshotDir.path];
+        return;
+      }
+      HLBExportUndoEntry *undo = [HLBExportUndoEntry new];
+      undo.dstFile = dst;
+      undo.existed = YES;
+      undo.oldData = original;
+      [writtenJournal addObject:undo];
+    }
+    for (HLBExportPlanItem *item in writes) {
+      NSURL *dst = [writeURL URLByAppendingPathComponent:[NSString pathWithComponents:item.components]];
+      if (HLBIsSymlinkAtURL(dst) || ![item.data isEqualToData:[NSData dataWithContentsOfURL:dst]]) {
+        NSString *rb = HLBRollbackExportWrites(fm, writtenJournal, createdDirs);
+        keepSnapshot = YES;
+        failureMessage = [NSString stringWithFormat:@"导出后复读失败，%@。原始快照保留在 %@。", rb ?: @"已回滚本次写入", snapshotDir.path];
+        return;
+      }
+    }
+    // 仅删除空目录，绝不递归移除未纳入快照的内容。
+    for (NSURL *dir in [dirs reverseObjectEnumerator]) {
+      if (HLBPathIsSameOrInside(HLBComparablePath(dir), rootCompPath)) rmdir(dir.path.fileSystemRepresentation);
     }
   }];
 

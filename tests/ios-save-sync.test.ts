@@ -422,7 +422,7 @@ int main(int argc, char **argv) {
     });
   });
 
-  test('round-trip import then export updates .d2s/.d2i/.swpage, preserves game-updated sidecars/settings and Exports character, excludes vaults', () => {
+  test('round-trip import then export updates .d2s/.d2i/.swpage, replaces game-updated sidecars/settings and Exports character, excludes vaults', () => {
     const caseDir = makeCaseDir('round-trip');
     const docs = path.join(caseDir, 'app-docs');
     const workspace = path.join(docs, 'save');
@@ -497,11 +497,11 @@ int main(int argc, char **argv) {
     expect(fs.readFileSync(path.join(targetSave, 'Exports', 'Exports.swpage'))).toEqual(exportsSwpageV2);
     expect(fs.readFileSync(path.join(targetSave, 'ModernSharedStashSoftCoreV2', 'ModernSharedStashSoftCoreV2.d2i'))).toEqual(editedStash);
 
-    // Game-updated sidecars & Settings.json were NOT overwritten by workspace's stale v1 copies.
-    expect(fs.readFileSync(path.join(targetSave, 'David', 'David.ctl'), 'utf8')).toBe('ctl-v2-from-game');
-    expect(fs.readFileSync(path.join(targetSave, 'David', 'David.d2s.meta'), 'utf8')).toBe('meta-v2-from-game');
-    expect(fs.readFileSync(path.join(targetSave, 'Exports', 'Exports.ctl'), 'utf8')).toBe('exports-ctl-v2-from-game');
-    expect(fs.readFileSync(path.join(targetSave, 'Settings', 'Settings.json'), 'utf8')).toBe('{"sound":99}');
+    // The workspace is authoritative for sidecars and settings too.
+    expect(fs.readFileSync(path.join(targetSave, 'David', 'David.ctl'), 'utf8')).toBe('ctl-v1');
+    expect(fs.readFileSync(path.join(targetSave, 'David', 'David.d2s.meta'), 'utf8')).toBe('meta-v1');
+    expect(fs.readFileSync(path.join(targetSave, 'Exports', 'Exports.ctl'), 'utf8')).toBe('exports-ctl-v1');
+    expect(fs.readFileSync(path.join(targetSave, 'Settings', 'Settings.json'), 'utf8')).toBe('{"sound":1}');
   });
 
   test('export cancels with zero writes for upper-level, mixed-layout, unverifiable, 4-byte/truncated, symlinked, or nested-workspace dirs', () => {
@@ -522,11 +522,11 @@ int main(int argc, char **argv) {
     expect(fs.existsSync(path.join(d2rSave, 'David'))).toBe(false);
     expect(fs.readFileSync(path.join(d2rSave, 'Original', 'Original.d2s'))).toEqual(Buffer.from(CHAR_BYTES()));
 
-    // 2. Empty `save/` folder -> zero writes
+    // 2. Empty `save/` folder -> initial export
     const emptyTarget = path.join(caseDir, 'Fresh D2R', 'save');
     fs.mkdirSync(emptyTarget, { recursive: true });
-    expect(runPicker('export', workspace, emptyTarget, exportBackupBase)).toMatch(/^error:.*无法验证.*已取消导出/);
-    expect(fs.readdirSync(emptyTarget)).toEqual([]);
+    expect(runPicker('export', workspace, emptyTarget, exportBackupBase)).toBe('ok:1');
+    expect(treeBytes(emptyTarget)).toEqual(treeBytes(workspace));
 
     // 3. `save/` containing only filtered entries -> zero writes
     const filteredOnly = path.join(caseDir, 'FilteredOnly', 'save');
