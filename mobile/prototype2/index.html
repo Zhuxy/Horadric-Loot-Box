@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>HLB 移动版原型 v3.2 · 宠物陈列室 · 经典精灵图</title>
+<title>HLB 移动版原型 v3.3 · 宠物陈列室 · 具体光环</title>
 <style>
   :root{
     --gold:#d4b66a; --gold-dim:#9c7a34; --gold-faint:#6e5a2e;
@@ -239,6 +239,8 @@
   .affixrow{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;margin-top:9px}
   .affix{font-size:11.5px;padding:2.5px 9px;border-radius:11px;border:1px solid var(--gold-faint);color:var(--ink);background:rgba(0,0,0,.35)}
   .affix.granted{border-color:#4a5a7a;color:#a9c2e8}
+  .affix.aura{border-color:var(--gold);color:var(--gold);background:rgba(201,162,39,.14);font-weight:600}
+  .showcell .af .auranm{color:var(--gold);font-weight:600}
   .affixlab{width:100%;font-size:10.5px;color:var(--ink-faint);margin-top:3px}
   .petbtns{display:flex;gap:8px;margin-top:13px}
   .petbtns button{flex:1;padding:9px 0;border-radius:6px;border:1px solid var(--gold-faint);background:rgba(60,48,20,.35);
@@ -908,18 +910,20 @@ const SPRITE = {
   venomlord: 'https://d2rhub.com/monsters/classic/dm.webp?v=70d66f06',
 };
 const PET_CUR = {
-  david: { id:'cur-david', name:'乌达尔', img:SPRITE.urdar, own:['火焰强化','法力燃烧','冰冷强化'], granted:GRANTED4.slice() },
+  david: { id:'cur-david', name:'乌达尔', img:SPRITE.urdar, own:['火焰强化','法力燃烧','冰冷强化'], granted:GRANTED4.slice(), aura:'活力 Lv14' },
   sorstar: null,
 };
 let SHOWROOM = [
-  { id:'d1', name:'巨口魔', img:SPRITE.mawfiend, own:['石肤','魔法抵抗'], granted:GRANTED4.slice(), src:'David', date:'2026-12-17' },
-  { id:'d2', name:'毒液领主', img:SPRITE.venomlord, own:['闪电强化','冰冷强化'], granted:GRANTED4.slice(), src:'David', date:'2026-12-17' },
+  { id:'d1', name:'巨口魔', img:SPRITE.mawfiend, own:['石肤','魔法抵抗'], granted:GRANTED4.slice(), aura:'狂热 Lv10', src:'David', date:'2026-12-17' },
+  { id:'d2', name:'毒液领主', img:SPRITE.venomlord, own:['闪电强化','冰冷强化'], granted:GRANTED4.slice(), aura:'活力 Lv13', src:'David', date:'2026-12-17' },
 ];
 function affixHTML(d){
   return '<div class="affixrow"><span class="affixlab">自带词缀</span>'+
     d.own.map(a=>'<span class="affix">'+a+'</span>').join('')+
     '<span class="affixlab">技能赠送（Bind Demon）</span>'+
-    d.granted.map(a=>'<span class="affix granted">'+a+'</span>').join('')+'</div>';
+    d.granted.map(a=> a==='光环强化' && d.aura
+      ? '<span class="affix granted aura">光环强化 · '+d.aura+'</span>'
+      : '<span class="affix granted">'+a+'</span>').join('')+'</div>';
 }
 function buildPet(body){
   const c = cur(), warlock = c.cls==='术士', pet = PET_CUR[c.key];
@@ -940,14 +944,14 @@ function buildPet(body){
     ? '<div class="showgrid">'+SHOWROOM.map(d=>
         '<div class="showcell'+(pet && pet.name===d.name && pet.own.join()===d.own.join() ? ' cur':'')+'" data-demon="'+d.id+'">'+
         '<div class="stage">'+demonImg(d,72)+'</div><div class="nm">'+d.name+'</div>'+
-        '<div class="af">'+d.own.join(' · ')+'</div></div>').join('')+'</div>'
+        '<div class="af">'+(d.aura?'<span class="auranm">'+d.aura+'</span> · ':'')+d.own.join(' · ')+'</div></div>').join('')+'</div>'
     : '<div class="emptybox">陈列室还是空的<br><span style="font-size:12px">把当前宠物收藏进来，随时部署给任意术士</span></div>';
-  h += '<div class="hintline" style="padding-top:12px">原型演示：三只均为 David 真收藏解码（2026-12-17）；精灵图为家族图，变体配色未区分</div></div>';
+  h += '<div class="hintline" style="padding-top:12px">原型演示：三只均为 David 真收藏解码（2026-12-17）；光环由名字种子推导，当前乌达尔活力已在游戏内核实；精灵图为家族图，变体配色未区分</div></div>';
   body.innerHTML = h;
   const collectBtn = body.querySelector('#petcollect');
   if(collectBtn) collectBtn.onclick = ()=>{
     if(SHOWROOM.some(d=> d.name===pet.name && d.own.join()===pet.own.join())){ toast('这只已经在陈列室里了'); return; }
-    SHOWROOM.unshift({ id:'d'+Date.now(), name:pet.name, img:pet.img, own:pet.own.slice(), granted:pet.granted.slice(), src:c.name, date:'刚刚' });
+    SHOWROOM.unshift({ id:'d'+Date.now(), name:pet.name, img:pet.img, own:pet.own.slice(), granted:pet.granted.slice(), aura:pet.aura, src:c.name, date:'刚刚' });
     toast('已收藏「'+pet.name+'」到陈列室，'+c.name+' 身上那只不受影响');
     buildPet(body);
   };
@@ -969,7 +973,7 @@ function demonSheet(body, d){
         '<div class="btns"><button id="d-keep" class="primary">先收藏当前再部署</button><button id="d-replace">直接部署</button></div>');
       w2.querySelector('#d-keep').onclick = ()=>{
         if(!SHOWROOM.some(x=> x.name===curPet.name && x.own.join()===curPet.own.join()))
-          SHOWROOM.unshift({ id:'d'+Date.now(), name:curPet.name, img:curPet.img, own:curPet.own.slice(), granted:curPet.granted.slice(), src:c.name, date:'刚刚' });
+          SHOWROOM.unshift({ id:'d'+Date.now(), name:curPet.name, img:curPet.img, own:curPet.own.slice(), granted:curPet.granted.slice(), aura:curPet.aura, src:c.name, date:'刚刚' });
         doDeploy(body, d);
       };
       w2.querySelector('#d-replace').onclick = ()=> doDeploy(body, d);
@@ -984,7 +988,7 @@ function demonSheet(body, d){
 }
 function doDeploy(body, d){
   const c = cur();
-  PET_CUR[c.key] = { id:'cur-'+c.key, name:d.name, img:d.img, own:d.own.slice(), granted:d.granted.slice() };
+  PET_CUR[c.key] = { id:'cur-'+c.key, name:d.name, img:d.img, own:d.own.slice(), granted:d.granted.slice(), aura:d.aura };
   closeSheet(); toast('已部署「'+d.name+'」到 '+c.name+'（原型演示，未写存档）'); buildPet(body);
 }
 /* ================= stash ================= */
