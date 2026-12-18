@@ -5,6 +5,31 @@ import type { StashPagesState } from './swpage';
 
 export const SAVE_MAGIC = 0xaa55aa55;
 
+export type Follower =
+  | { status: 'invalid'; reason: string }
+  | { status: 'empty' }
+  | { status: 'bound'; payload: Uint8Array; monsterRow: number; seed: number; affixes: number[] };
+
+export function decodeDemon(payload: Uint8Array): Extract<Follower, { status: 'bound' }> {
+  if (payload.length !== 116 || u16(payload, 0) !== 24 || u32(payload, 52) !== 7)
+    throw new Error('绑定恶魔载荷长度或标记异常');
+  const affixes = Array.from(payload.slice(80, 87));
+  if (affixes.some(id => id > 44)) throw new Error('绑定恶魔词缀索引超出范围');
+  return { status: 'bound', payload: Uint8Array.from(payload), monsterRow: u16(payload, 4), seed: u32(payload, 6), affixes };
+}
+
+// Only enter here at the end of kf. Never search opaque bytes for lf or gf.
+function readFollower(rest: Uint8Array): Follower {
+  if (rest.length < 6 || u16(rest, 0) !== 1 || u16(rest, 2) !== 0x666c)
+    return { status: 'invalid', reason: '缺少绑定恶魔段或桥接标记异常' };
+  const count = u16(rest, 4);
+  if (count > 1 || rest.length !== 6 + count * 116)
+    return { status: 'invalid', reason: '绑定恶魔数量或数据长度异常' };
+  if (!count) return { status: 'empty' };
+  try { return decodeDemon(rest.subarray(6)); }
+  catch (error) { return { status: 'invalid', reason: (error as Error).message }; }
+}
+
 export interface D2Character {
   kind: 'character';
   version: number;
@@ -33,6 +58,7 @@ export interface D2Character {
   corpseItems: D2Item[];
   mercItems: D2Item[];
   golemItem?: D2Item;
+  follower?: Follower;
   hasMerc: boolean;
   /** The mercenary as stored in the header (type is the hireling.txt Id; see core/merc.ts). */
   merc?: { type: number; nameId: number; exp: number; dead: boolean };
@@ -196,11 +222,14 @@ export function parseCharacter(data: Uint8Array, fileName?: string): D2Character
         ch.mercSplit = { pre: data.slice(itemsEnd, countAt), post: data.slice(t.bytePos) };
       }
       if (t.readU16() !== 0x666b) throw new Error("golem section ('kf') missing");
-      if (t.readU8()) ch.golemItem = readItem(t, version);
+      const flag = t.readU8();
+      if (flag) ch.golemItem = readItem(t, version);
+      if (gameVersion === 3 && flag <= 1) ch.follower = readFollower(data.subarray(t.bytePos));
     }
   } catch (e) {
     ch.warnings.push(`Could not read corpse/mercenary sections: ${(e as Error).message}`);
   }
+  if (gameVersion === 3 && !ch.follower) ch.follower = { status: 'invalid', reason: '无法定位绑定恶魔段' };
   return ch;
 }
 
@@ -222,4 +251,22 @@ export function serializeCharacter(ch: D2Character): Uint8Array {
   setU32(out, 12, 0);
   setU32(out, 12, checksum(out));
   return out;
+}
+
+/** In-memory replacement only. Both tail representations must survive mercenary edits. */
+export function withDemon(ch: D2Character, payload: Uint8Array): D2Character {
+  if (ch.classId !== 7 || ch.gameVersion !== 3) throw new Error('仅术士可部署绑定恶魔');
+  const current = ch.follower;
+  if (!current || current.status === 'invalid' || ch.warnings.length) throw new Error('角色存档异常，无法部署');
+  const follower = decodeDemon(payload);
+  const replace = (tail: Uint8Array) => {
+    const start = tail.length - (current.status === 'empty' ? 6 : 122);
+    const before = readFollower(tail.subarray(start));
+    if (start < 0 || before.status !== current.status ||
+        (before.status === 'bound' && current.status === 'bound' && before.payload.some((b,i) => b !== current.payload[i])))
+      throw new Error('绑定恶魔数据已变化');
+    return concatBytes([tail.slice(0, start + 4), Uint8Array.of(1, 0), follower.payload]);
+  };
+  return { ...ch, follower, tail: replace(ch.tail),
+    mercSplit: ch.mercSplit && { ...ch.mercSplit, post: replace(ch.mercSplit.post) } };
 }

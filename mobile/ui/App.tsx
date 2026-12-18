@@ -4,6 +4,7 @@ import type { GoldRef } from '../../src/state/store';
 import { useStore } from '../../src/ui/context';
 import { CharacterList, SubTabs, type SubPage } from './characters';
 import { AttributesScreen, EquipScreen, MercScreen } from './equipment';
+import { PetGallery } from './PetGallery';
 import { SkillsScreen } from './skills';
 import { FilterSheet } from './filter';
 import { GoldSheet } from './gold';
@@ -78,7 +79,7 @@ export function MobileApp() {
   const personalCurrent = ch?.stashPages?.current ?? 0;
   const effPersonalPage = personalPage !== undefined && personalPage >= 0 && personalPage < 5 ? personalPage : personalCurrent;
   const activeLoc = useMemo(
-    () => activeGridLoc(tab, sub, gridView, stashSeg, sharedTab, currentId, sharedDocId, sharedTabIsStack, effPersonalPage, personalCurrent),
+    () => activeGridLoc(tab, sub === 'pet' ? 'attrs' : sub, gridView, stashSeg, sharedTab, currentId, sharedDocId, sharedTabIsStack, effPersonalPage, personalCurrent),
     [tab, sub, gridView, stashSeg, sharedTab, currentId, sharedDocId, sharedTabIsStack, effPersonalPage, personalCurrent],
   );
 
@@ -195,7 +196,7 @@ export function MobileApp() {
           ? '宝库'
           : '设置';
 
-  const dirty = store.dirtyDocs.some((d) => d.doc);
+  const dirty = store.hasPendingChanges;
   const saving = store.busy;
   const lastSaved = getLastSavedAt();
   const saveText = saving ? '保存中…' : dirty ? '待保存…' : lastSaved ? `已保存 ${new Date(lastSaved).toTimeString().slice(0, 5)}` : '已保存';
@@ -230,6 +231,7 @@ export function MobileApp() {
             )}
             {sub === 'attrs' && <AttributesScreen ch={ch} />}
             {sub === 'skills' && <SkillsScreen ch={ch} />}
+            {sub === 'pet' && <PetGallery key={currentId} docId={currentId} ch={ch} />}
             {sub === 'merc' && <MercScreen docId={currentId} ch={ch} />}
           </div>
         </>

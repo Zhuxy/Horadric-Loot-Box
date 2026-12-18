@@ -461,6 +461,17 @@ export class Store {
     return [...this.docs.values()].filter((d) => d.dirty);
   }
 
+  protected async vaultFiles(folder: string): Promise<SaveFileEntry[]> {
+    return this.platform.listVaults(folder).catch(() => []);
+  }
+
+  get hasPendingChanges() {
+    return this.dirtyDocs.some(d => d.doc) || this.sideFileDirty;
+  }
+
+  protected get sideFileDirty(): boolean { return false; }
+  protected prepareSideFile(): (() => Promise<void>) | undefined { return undefined; }
+
   async openFolder(folder: string) {
     this.chronicle.reset();
     this.busy = true;
@@ -479,7 +490,7 @@ export class Store {
       for (const e of await mapLimit(this.files, 6, (f) => this.loadFile(f))) if (e) this.docs.set(e.id, e);
       this.files = this.files.filter((f) => this.docs.has(f.path));
       if (this.options.vaults !== false) {
-        for (const e of await mapLimit(await this.platform.listVaults(folder).catch(() => []), 6, (v) => this.loadVault(v)))
+        for (const e of await mapLimit(await this.vaultFiles(folder), 6, (v) => this.loadVault(v)))
           if (e) this.docs.set(e.id, e);
         if (![...this.docs.values()].some((d) => d.doc?.kind === 'vault')) this.addVault('MainVault', false, false);
       }
@@ -679,7 +690,7 @@ export class Store {
 
   // ------------------------------------------------------------------ history
 
-  private snapshot(label: string, docIds: string[], also?: () => void) {
+  protected snapshot(label: string, docIds: string[], also?: () => void) {
     const lists: Snapshot['lists'] = new Map();
     for (const id of docIds) {
       const e = this.entryOf(id);
@@ -688,8 +699,9 @@ export class Store {
       let restore: () => void;
       if (d.kind === 'character') {
         const [items, merc, head, stats, statList, statsAt] = [[...d.items], [...d.mercItems], d.head, { ...d.stats }, [...d.statList], { ...d.statsAt }];
+        const { tail, mercSplit, follower } = d;
         const pages = d.stashPages ? { ...d.stashPages, pages: d.stashPages.pages.map((p) => [...p]) } : undefined;
-        restore = () => Object.assign(d, { items, mercItems: merc, head, stats, statList, statsAt, stashPages: pages });
+        restore = () => Object.assign(d, { items, mercItems: merc, head, stats, statList, statsAt, tail, mercSplit, follower, stashPages: pages });
       } else if (d.kind === 'stash') {
         const tabs = d.tabs.map((t) => ({ items: [...t.items], header: t.header, gold: t.gold }));
         restore = () => d.tabs.forEach((t, i) => Object.assign(t, tabs[i]));
@@ -1763,7 +1775,7 @@ export class Store {
       return this.toast('error', `Move your ${this.tradeReceived.length} traded item${this.tradeReceived.length === 1 ? '' : 's'} out of the Trade panel's Received box before saving (or undo the trade).`);
     if (this.tradeOffered.length) return this.toast('error', 'Finish the trade or take your offer back (Clear) before saving, so no runes are lost.');
     const dirty = this.dirtyDocs.filter((d) => d.doc);
-    if (!dirty.length) return this.toast('info', 'Nothing to save.');
+    if (!dirty.length && !this.sideFileDirty) return this.toast('info', 'Nothing to save.');
     if (!this.platform.canWrite && this.platform.id === 'demo') {
       // demo still "writes" to memory so the flow can be tried end to end
     }
@@ -1796,10 +1808,11 @@ export class Store {
           outputs.push(out);
         }
       }
+      const writeSideFile = this.prepareSideFile();
       // 2) snapshot the whole folder (once per session: a skipped attempt — empty folder, or
       // content identical to the newest snapshot — does not count, so the next save retries).
       let snapshotTaken = false;
-      if (!this.folderBackedUp && this.folder && outputs.length) {
+      if (!this.folderBackedUp && this.folder && (outputs.length || writeSideFile)) {
         const r = await this.platform.backupFolder(this.folder, 'save');
         if (!r.skipped) {
           this.folderBackedUp = true;
@@ -1807,6 +1820,8 @@ export class Store {
           snapshotTaken = true;
         }
       }
+      // Preserve the old pet before replacing a character.
+      if (writeSideFile) await writeSideFile();
       // 3) write
       for (const o of outputs) {
         if (o.bytes) {

@@ -1,3 +1,5 @@
+import { withDemon } from '../../src/core/d2s';
+import { collectPet, deploymentBlocker, parseGallery, samePet, serializeGallery, type PetEntry } from '../../src/core/petGallery';
 import type { Platform } from '../../src/platform/types';
 import { Store } from '../../src/state/store';
 import { TRAY_NAME } from './model';
@@ -30,10 +32,10 @@ export async function flushSave(store: Store, isRetry = false): Promise<void> {
     } catch {
       /* saveAll reports its own failures */
     }
-    if (store.dirtyDocs.some((d) => d.doc)) await flushSave(store, isRetry);
+    if (store.hasPendingChanges) await flushSave(store, isRetry);
     return;
   }
-  if (!store.dirtyDocs.some((d) => d.doc)) return;
+  if (!store.hasPendingChanges) return;
   const run = store.saveAll();
   inFlight = run;
   try {
@@ -43,7 +45,7 @@ export async function flushSave(store: Store, isRetry = false): Promise<void> {
   } finally {
     if (inFlight === run) inFlight = undefined;
   }
-  if (!store.dirtyDocs.some((d) => d.doc)) {
+  if (!store.hasPendingChanges) {
     lastSavedAt = Date.now();
     // saveAll already emits; this one makes the header pick up the new time
     store.emit();
@@ -53,6 +55,8 @@ export async function flushSave(store: Store, isRetry = false): Promise<void> {
     timer = setTimeout(() => void flushSave(store, true), 2000);
   }
 }
+
+const galleryName = 'HLB-PetGallery';
 
 export class MobileStore extends Store {
   constructor(platform: Platform) {
@@ -66,6 +70,108 @@ export class MobileStore extends Store {
     this.settings.itemView = 'art';
   }
 
+  gallery: PetEntry[] = [];
+  galleryError = '陈列室尚未载入';
+  private galleryPath?: string;
+  private savedGallery = this.gallery;
+
+  protected override get sideFileDirty() { return this.savedGallery !== this.gallery; }
+
+  // iOS exposes atomic app-private JSON via listVaults/writeVault. Reserve a
+  // separate file and remove it before the ordinary vault parser sees it.
+  protected override async vaultFiles(folder: string) {
+    this.gallery = this.savedGallery = [];
+    this.galleryPath = undefined;
+    this.galleryError = '陈列室读取失败，已停止写入';
+    const files = await this.platform.listVaults(folder).catch(() => undefined);
+    if (!files) return [];
+    this.galleryError = '';
+    const candidates = files.filter(f => /^HLB-PetGallery(?: \(\d+\))?\.hlb\.json$/i.test(f.name));
+    const excluded = new Set<string>();
+    for (const file of candidates) {
+      try {
+        const text = await this.platform.readText(file.path);
+        const data = JSON.parse(text);
+        if (data?.format === 'horadric-loot-box' || data?.format === 'horadric-vault') continue;
+        excluded.add(file.path);
+        if (this.galleryPath) throw new Error();
+        this.gallery = this.savedGallery = parseGallery(text);
+        this.galleryPath = file.path;
+      } catch {
+        excluded.add(file.path);
+        this.galleryError = '陈列室文件损坏、重复或无法读取，已停止写入';
+      }
+    }
+    return files.filter(f => !excluded.has(f.path));
+  }
+
+  protected override prepareSideFile() {
+    if (!this.sideFileDirty) return;
+    if (this.galleryError || !this.folder) throw new Error('陈列室未就绪');
+    const entries = this.gallery, folder = this.folder;
+    const text = serializeGallery(entries);
+    parseGallery(text);
+    return async () => {
+      this.galleryPath = await this.platform.writeVault(folder, galleryName, text, this.galleryPath);
+      this.savedGallery = entries;
+    };
+  }
+
+  get galleryBlocker() {
+    if (this.galleryError) return this.galleryError;
+    if (this.settings.readOnly || !this.platform.canWrite && this.platform.id !== 'demo') return '当前为只读模式';
+    if (this.busy) return '正在读写文件，请稍后再试';
+    return '';
+  }
+
+  changePet(id: string, action: { type: 'collect' } | { type: 'delete'; entry: PetEntry; confirmed: boolean }
+    | { type: 'deploy'; entry: PetEntry; replace?: 'keep' | 'discard' }) {
+    const doc = this.docs.get(id);
+    const ch = doc?.doc;
+    if (!doc || ch?.kind !== 'character') return false;
+    try {
+      if (this.galleryBlocker) throw new Error(this.galleryBlocker);
+      const old = this.gallery;
+      let next = old;
+      let replacement;
+      if (action.type === 'collect') {
+        next = collectPet(old, ch);
+        if (next === old) {
+          this.toast('info', '这只恶魔已收藏');
+          return false;
+        }
+      } else {
+        if (!old.includes(action.entry)) throw new Error('收藏已变化，请重新选择');
+        if (action.type === 'delete') {
+          if (!action.confirmed) return false;
+          next = old.filter(e => e !== action.entry);
+        } else {
+          const blocker = deploymentBlocker(ch);
+          if (blocker) throw new Error(blocker);
+          if (ch.follower?.status === 'bound') {
+            if (samePet(ch.follower.payload, action.entry.payload)) throw new Error('当前已绑定这只恶魔');
+            if (!action.replace) throw new Error('请先确认替换当前宠物');
+            if (action.replace === 'keep') next = collectPet(old, ch);
+          }
+          replacement = withDemon(ch, action.entry.payload);
+        }
+      }
+      const label = { collect: '收藏宠物', delete: '删除收藏', deploy: '部署宠物' }[action.type];
+      this.snapshot(label, replacement ? [id] : [], () => { this.gallery = old; });
+      this.gallery = next;
+      if (replacement) {
+        Object.assign(ch, replacement);
+        doc.dirty = true;
+      }
+      scheduleSave(this);
+      this.toast('success', { collect: '已收藏副本，角色绑定不变', delete: '已删除收藏，角色绑定不变', deploy: '已部署，收藏保留' }[action.type]);
+      return true;
+    } catch (error) {
+      this.toast('error', (error as Error).message);
+      return false;
+    }
+  }
+
   protected emptyFolderMessage = '';
 
   /** Real-time saves are silent: the top bar already shows the save state. */
@@ -73,6 +179,8 @@ export class MobileStore extends Store {
     if (kind === 'success' && /^Saved \d+ file/.test(text)) return;
     // The store's desktop wording talks about Ctrl+Z and saving later; mobile writes immediately.
     const mobile = text
+      .replace(/^Undid: (收藏宠物|删除收藏|部署宠物)$/, '已撤销$1')
+      .replace(/^Save failed: /, '保存失败：')
       .replace(/Undo with Ctrl\+Z; nothing is written until you save\.?/g, '可以撤销；修改会实时保存。')
       .replace(/Undo with Ctrl\+Z\.?/g, '可以撤销。')
       .replace(/; nothing is written until you save\.?/g, '。');
@@ -80,6 +188,8 @@ export class MobileStore extends Store {
   }
 
   async openFolder(folder: string) {
+    if (this.sideFileDirty) await flushSave(this);
+    if (this.sideFileDirty) throw new Error('陈列室尚未保存，无法重新载入');
     await super.openFolder(folder);
     // The tray is an app-private vault document, always present, saved with its items.
     this.ensureTray();
