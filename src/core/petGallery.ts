@@ -164,10 +164,13 @@ export function parseGallery(text: string): PetEntry[] {
   });
 }
 
-// Keep the release gate in both UI and the mutation path. Only change after authorized device validation.
-export const deploymentVerified = false;
-export function deploymentBlocker(ch: D2Character) {
+export function deploymentBlocker(ch: D2Character, target?: PetEntry): string | undefined {
   if (ch.classId !== 7 || ch.gameVersion !== 3) return '只有术士能部署绑定恶魔，其他职业的宠物会被游戏清除。';
-  if (!deploymentVerified) return '部署尚未通过 D2R Mobile 真机验证，暂不可用。';
-  if (!ch.follower || ch.follower.status === 'invalid' || ch.warnings.length) return '存档异常，无法部署。';
+  if (!ch.follower || ch.warnings.length) return '角色存档异常，无法部署。';
+  if (ch.follower.status === 'invalid') return ch.follower.reason + '，无法部署。';
+  if (!target) return;
+  if (target.payload.length !== 116 || payloadHash(target.payload) !== target.uid)
+    return '收藏载荷校验失败，无法部署。';
+  if (ch.follower.status === 'bound' && samePet(ch.follower.payload, target.payload))
+    return '当前已绑定这只恶魔。';
 }

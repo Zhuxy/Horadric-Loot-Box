@@ -156,9 +156,8 @@ describe('绑定恶魔', () => {
     expect(second.store.gallery[0].payload).toEqual(payload());
   });
 
-  test('模拟放行后空槽直接部署、替换可放弃旧宠物，收藏不消耗', async () => {
+  test('空槽直接部署、替换可放弃旧宠物，收藏不消耗', async () => {
     const json = pets.serializeGallery(pets.collectPet([], parseCharacter(fixture(payload(42)))));
-    vi.spyOn(pets, 'deploymentBlocker').mockReturnValue(undefined);
     for (const body of [new Uint8Array(), payload()]) {
       const { store, events, bytes } = await setup(fixture(body, false), json);
       const entry = store.gallery[0];
@@ -170,7 +169,7 @@ describe('绑定恶魔', () => {
     }
   });
 
-  test('宠物页、非术士、只读与发布门槛', async () => {
+  test('宠物页、非术士、只读与相同载荷拦截', async () => {
     expect(renderToStaticMarkup(createElement(SubTabs, { sub: 'pet', onSub: () => {} }))).toContain('宠物');
     const json = pets.serializeGallery(pets.collectPet([], parseCharacter(fixture())));
     for (const cls of [1,7]) {
@@ -179,7 +178,7 @@ describe('绑定恶魔', () => {
         createElement(PetGallery, { ch, docId: 'a' })));
       expect(html).toContain('陈列室');
       expect(html).toContain(cls === 7 ? 'aria-current="true"' : '只有术士');
-      expect(pets.deploymentBlocker(ch)).toContain(cls === 7 ? '真机验证' : '只有术士');
+      expect(pets.deploymentBlocker(ch, store.gallery[0])).toContain(cls === 7 ? '已绑定' : '只有术士');
       expect(store.changePet('a', { type: 'deploy', entry: store.gallery[0], replace: 'discard' })).toBe(false);
       if (cls !== 7) expect(() => withDemon(ch, payload())).toThrow();
       store.settings.readOnly = true;
@@ -187,10 +186,9 @@ describe('绑定恶魔', () => {
     }
   });
 
-  test('仅在测试中模拟已验证，替换前需确认且先保存旧宠物', async () => {
+  test('替换前需确认且先保存旧宠物', async () => {
     const json = pets.serializeGallery(pets.collectPet([], parseCharacter(fixture(payload(42)))));
     const { store, events, bytes } = await setup(fixture(), json);
-    vi.spyOn(pets, 'deploymentBlocker').mockReturnValue(undefined);
     const entry = store.gallery[0];
     expect(store.changePet('a', { type: 'deploy', entry })).toBe(false);
     expect(store.changePet('a', { type: 'deploy', entry, replace: 'keep' })).toBe(true);

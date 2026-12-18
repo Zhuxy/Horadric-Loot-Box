@@ -470,7 +470,7 @@ export class Store {
   }
 
   protected get sideFileDirty(): boolean { return false; }
-  protected prepareSideFile(): (() => Promise<void>) | undefined { return undefined; }
+  protected prepareSideFile(): { before?: () => Promise<void>; after?: () => Promise<void> } | undefined { return undefined; }
 
   async openFolder(folder: string) {
     this.chronicle.reset();
@@ -1821,7 +1821,7 @@ export class Store {
         }
       }
       // Preserve the old pet before replacing a character.
-      if (writeSideFile) await writeSideFile();
+      if (writeSideFile?.before) await writeSideFile.before();
       // 3) write
       for (const o of outputs) {
         if (o.bytes) {
@@ -1850,6 +1850,7 @@ export class Store {
         if ((o.doc.version ?? 0) === o.version) o.doc.dirty = false;
         o.doc.saves = (o.doc.saves ?? 0) + 1;
       }
+      if (writeSideFile?.after) await writeSideFile.after();
       this.tradeLogKeep();
       const shortBackup = this.lastBackup?.split(/[\\/]/).slice(-2).join('/');
       this.toast('success', `Saved ${outputs.length} file${outputs.length > 1 ? 's' : ''}${shortBackup && snapshotTaken ? ` · originals backed up to …/${shortBackup}` : ''}.`);

@@ -1,5 +1,5 @@
 import { withDemon } from '../../src/core/d2s';
-import { collectPet, deploymentBlocker, parseGallery, samePet, serializeGallery, type PetEntry } from '../../src/core/petGallery';
+import { collectPet, deploymentBlocker, parseGallery, serializeGallery, type PetEntry } from '../../src/core/petGallery';
 import type { Platform } from '../../src/platform/types';
 import { Store } from '../../src/state/store';
 import { TRAY_NAME } from './model';
@@ -111,15 +111,28 @@ export class MobileStore extends Store {
     const entries = this.gallery, folder = this.folder;
     const text = serializeGallery(entries);
     parseGallery(text);
-    return async () => {
-      this.galleryPath = await this.platform.writeVault(folder, galleryName, text, this.galleryPath);
-      this.savedGallery = entries;
+    const write = async (list: PetEntry[], json: string) => {
+      this.galleryPath = await this.platform.writeVault(folder, galleryName, json, this.galleryPath);
+      this.savedGallery = list;
+    };
+    // When undoing a saved replacement, keep the backup pet on disk until
+    // the character has been restored. A mixed batch may also add new pets.
+    const ids = new Set(entries.map(e => e.uid));
+    const removed = this.savedGallery.filter(e => !ids.has(e.uid));
+    if (!removed.length || !this.dirtyDocs.some(d => d.doc?.kind === 'character'))
+      return { before: () => write(entries, text) };
+
+    const interim = [...entries, ...removed];
+    return {
+      before: interim.length > this.savedGallery.length ? () => write(interim, serializeGallery(interim)) : undefined,
+      after: () => write(entries, text),
     };
   }
 
   get galleryBlocker() {
     if (this.galleryError) return this.galleryError;
     if (this.settings.readOnly || !this.platform.canWrite && this.platform.id !== 'demo') return '当前为只读模式';
+    if (!this.folder) return '存档目录未就绪';
     if (this.busy) return '正在读写文件，请稍后再试';
     return '';
   }
@@ -133,7 +146,7 @@ export class MobileStore extends Store {
       if (this.galleryBlocker) throw new Error(this.galleryBlocker);
       const old = this.gallery;
       let next = old;
-      let replacement;
+      let replacement: typeof ch | undefined;
       if (action.type === 'collect') {
         next = collectPet(old, ch);
         if (next === old) {
@@ -146,30 +159,43 @@ export class MobileStore extends Store {
           if (!action.confirmed) return false;
           next = old.filter(e => e !== action.entry);
         } else {
-          const blocker = deploymentBlocker(ch);
+          const blocker = deploymentBlocker(ch, action.entry);
           if (blocker) throw new Error(blocker);
           if (ch.follower?.status === 'bound') {
-            if (samePet(ch.follower.payload, action.entry.payload)) throw new Error('当前已绑定这只恶魔');
-            if (!action.replace) throw new Error('请先确认替换当前宠物');
+            if (action.replace !== 'keep' && action.replace !== 'discard') throw new Error('请先确认替换当前宠物');
             if (action.replace === 'keep') next = collectPet(old, ch);
           }
           replacement = withDemon(ch, action.entry.payload);
         }
       }
       const label = { collect: '收藏宠物', delete: '删除收藏', deploy: '部署宠物' }[action.type];
-      this.snapshot(label, replacement ? [id] : [], () => { this.gallery = old; });
+      this.snapshot(label, replacement ? [id] : [], () => {
+        this.gallery = old;
+        // An in-flight save may still land after undo, before saves increments.
+        if (replacement && this.busy) doc.dirty = true;
+      });
       this.gallery = next;
       if (replacement) {
         Object.assign(ch, replacement);
         doc.dirty = true;
       }
       scheduleSave(this);
-      this.toast('success', { collect: '已收藏副本，角色绑定不变', delete: '已删除收藏，角色绑定不变', deploy: '已部署，收藏保留' }[action.type]);
+      this.toast('success', { collect: '已收藏副本，角色绑定不变', delete: '已删除收藏，角色绑定不变', deploy: '已部署，收藏保留，待保存' }[action.type]);
       return true;
     } catch (error) {
       this.toast('error', (error as Error).message);
       return false;
     }
+  }
+
+  private saving?: Promise<void>;
+
+  override saveAll(): Promise<void> {
+    // A direct save and a background flush must wait for the same write.
+    if (this.saving) return this.saving;
+    if (this.busy) return Promise.resolve();
+    this.saving = super.saveAll().finally(() => { this.saving = undefined; });
+    return this.saving;
   }
 
   protected emptyFolderMessage = '';
@@ -180,7 +206,7 @@ export class MobileStore extends Store {
     // The store's desktop wording talks about Ctrl+Z and saving later; mobile writes immediately.
     const mobile = text
       .replace(/^Undid: (收藏宠物|删除收藏|部署宠物)$/, '已撤销$1')
-      .replace(/^Save failed: /, '保存失败：')
+      .replace(/^Save failed: /, '保存失败，修改仍待保存：')
       .replace(/Undo with Ctrl\+Z; nothing is written until you save\.?/g, '可以撤销；修改会实时保存。')
       .replace(/Undo with Ctrl\+Z\.?/g, '可以撤销。')
       .replace(/; nothing is written until you save\.?/g, '。');
