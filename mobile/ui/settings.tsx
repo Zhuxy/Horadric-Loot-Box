@@ -139,7 +139,7 @@ export function SettingsScreen({ afterChange }: { afterChange: () => void }) {
         tag={{ text: artReady ? '已导入' : '未导入', live: artReady }}
       >
         <div className="m-setstats">文件 › 我的 iPhone › Horadric Loot Box › resources</div>
-        <div className="m-sethint">选择解包后的资源目录（包含 hd/global/ui/items 和 hd/items/items.json），App 只拷贝物品图片和索引。</div>
+        <div className="m-sethint">选择解包后的资源目录（包含 hd/global/ui/items 和 hd/items/items.json），App 只拷贝物品图片和索引。怪物全身像把美术包的 monsters 文件夹经文件 App 拷进 resources/monsters，重新导入物品图不会清掉它。</div>
         {store.artStatus.state === 'error' && <div className="m-sethint m-errtext">读取失败：{store.artStatus.message}</div>}
         <button className="m-btn m-btn-ghost" disabled={!!busy || !tauri} onClick={importArt}>
           {busy === 'art' ? '导入资源中…' : store.art ? '重新导入图片资源' : '导入 D2R 图片资源'}

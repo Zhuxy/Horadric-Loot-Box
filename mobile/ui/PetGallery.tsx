@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { D2Character } from '../../src/core/d2s';
-import { deploymentBlocker, groupAffixes, monsterName, samePet, type PetEntry } from '../../src/core/petGallery';
+import { deploymentBlocker, groupAffixes, monsterArtKey, monsterName, petStats, samePet, type PetEntry } from '../../src/core/petGallery';
 import { useStore } from '../../src/ui/context';
 import { MobileStore } from './mobileStore';
 import { Sheet } from './parts';
@@ -8,26 +8,40 @@ import './petGallery.css';
 
 function Portrait({ row, small = false }: { row: number; small?: boolean }) {
   const store = useStore();
-  const key = `monsters/${row}`;
-  const url = store.art?.sprites.has(key) ? store.platform.art?.url(key) : undefined;
+  const key = monsterArtKey(row);
+  const url = key && store.art?.sprites.has(key) ? store.platform.art?.url(key) : undefined;
   const [failed, setFailed] = useState<string>();
   const show = url && failed !== url;
   return <>
     <span className={`pet-stage${small ? ' pet-small' : ''}`} aria-hidden="true">
       {show ? <img src={url} alt="" onError={() => setFailed(url)} /> : <span>{monsterName(row)}</span>}
     </span>
-    {!small && <small>{show ? '静态全身像 · 本机资源包' : '暂无全身像 · 名称占位'}</small>}
+    {!small && <small>{show ? '动态全身像 · 经典精灵图' : '暂无全身像 · 名称占位'}</small>}
   </>;
 }
 
-function Affixes({ ids }: { ids: number[] }) {
+function Affixes({ ids, payload }: { ids: number[]; payload: Uint8Array }) {
   const { own, granted } = groupAffixes(ids);
+  const aura = petStats(payload).aura;
+  const grantedLabels = granted.map(l => l === '光环强化' && aura ? `光环强化 · ${aura.name} Lv${aura.level}` : l);
   return <div className="pet-affixes">
-    {[own, granted].map((group, i) => <div key={i}>
+    {[own, grantedLabels].map((group, i) => <div key={i}>
       <small>{i ? '技能赠送' : '自带词缀'}</small>
       {group.length ? group.map((label, index) => <span key={index}>{label}</span>) : '无'}
     </div>)}
   </div>;
+}
+
+function StatLine({ payload }: { payload: Uint8Array }) {
+  const st = petStats(payload);
+  return <p className="pet-stats">生命上限 <strong>{st.maxLife.toLocaleString('zh-CN')}</strong>
+    {st.baseDmg && <> · 基础伤害 <strong>{st.baseDmg[0]}–{st.baseDmg[1]}</strong></>}</p>;
+}
+
+function summary(e: PetEntry) {
+  const aura = petStats(e.payload).aura;
+  const own = groupAffixes(e.affixes).own;
+  return [aura && `${aura.name} Lv${aura.level}`, ...own].filter(Boolean).join(' · ') || '无自带词缀';
 }
 
 export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
@@ -50,7 +64,8 @@ export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
         <Portrait row={pet.monsterRow} />
         <h3>{monsterName(pet.monsterRow)}</h3>
         <p>{ch.name} 当前绑定的恶魔</p>
-        <Affixes ids={pet.affixes} />
+        <StatLine payload={pet.payload} />
+        <Affixes ids={pet.affixes} payload={pet.payload} />
         <button disabled={!!block} onClick={() => store.changePet(docId, { type: 'collect' })}>收藏到陈列室</button>
       </section> : <div className="m-emptybox" aria-disabled="true">
         {!warlock ? '只有术士能绑定恶魔，可浏览下方陈列室。' : ch.follower?.status === 'empty'
@@ -66,7 +81,7 @@ export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
           onClick={() => { select(e); setStep('details'); }}>
           <Portrait row={e.monsterRow} small />
           <strong>{monsterName(e.monsterRow)}</strong>
-          <small>{groupAffixes(e.affixes).own.join(' · ') || '无自带词缀'}</small>
+          <small>{summary(e)}</small>
         </button>)}
       </div>
     </div>
@@ -76,7 +91,8 @@ export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
           <Portrait row={item.monsterRow} />
           <h3>{monsterName(item.monsterRow)}</h3>
           <p>收藏来源 {item.sourceCharacter} · {new Date(item.collectedAt).toLocaleDateString('zh-CN')}</p>
-          <Affixes ids={item.affixes} />
+          <StatLine payload={item.payload} />
+          <Affixes ids={item.affixes} payload={item.payload} />
           <div className="m-sheet-btns">
             <button className="m-primary" disabled={!!reason} onClick={() => pet ? setStep('replace') : deploy()}>部署到 {ch.name}</button>
             <button className="m-danger" disabled={!!block} onClick={() => setStep('delete')}>删除收藏</button>

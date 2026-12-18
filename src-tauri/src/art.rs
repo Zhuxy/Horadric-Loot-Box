@@ -171,6 +171,21 @@ impl Source {
                 }
             }
         }
+        // Monster portraits from the external art pack: monsters/<code>-<transLvl>.png
+        // (APNG) sitting beside hd/ in the resources folder, served as-is.
+        if let Source::Folder(root) = self {
+            if let Ok(entries) = fs::read_dir(root.join("monsters")) {
+                for e in entries.flatten() {
+                    let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                    if let Some(stem) = name.strip_suffix(".png") {
+                        if stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                            map.entry(format!("monsters/{}", stem)).or_default().hd =
+                                Some(format!("monsters/{}", name));
+                        }
+                    }
+                }
+            }
+        }
         map
     }
 }
@@ -463,10 +478,14 @@ pub fn sprite_png(state: &ArtState, key: &str) -> Option<Arc<Vec<u8>>> {
         .into_iter()
         .flatten()
         .find_map(|name| {
-            o.source
-                .read(&name)
-                .and_then(|d| decode_sprite(&d).ok())
-                .and_then(|(w, h, px)| to_png(w, h, &px).ok())
+            o.source.read(&name).and_then(|d| {
+                if name.ends_with(".png") {
+                    // External art pack image (monster APNG): serve untouched.
+                    d.starts_with(b"\x89PNG").then_some(d)
+                } else {
+                    decode_sprite(&d).ok().and_then(|(w, h, px)| to_png(w, h, &px).ok())
+                }
+            })
         })?;
     let png = Arc::new(png);
     o.png.insert(key, png.clone());

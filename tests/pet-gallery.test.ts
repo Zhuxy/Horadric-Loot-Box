@@ -88,8 +88,8 @@ describe('绑定恶魔', () => {
   });
 
   test('行号、未验证窗口与词缀分组', () => {
-    expect([19,347,363,724].map(pets.monsterName)).toEqual(['沉沦魔','议会成员','毒液领主','黑色长枪兵']);
-    for (let i = 348; i <= 362; i++) expect(pets.monsterName(i)).toContain('未验证');
+    expect([19,347,363,724].map(pets.monsterName)).toEqual(['烟雾偷袭者','议会成员','邪魔之王','黑色长枪手']);
+    for (let i = 348; i <= 362; i++) expect(pets.monsterName(i)).not.toContain('未知');
     expect(pets.monsterName(65535)).toContain('未知');
     expect(pets.affixNames).toHaveLength(45);
     expect(pets.groupAffixes([0,5,17,6,18,27,30])).toEqual({
@@ -201,5 +201,40 @@ describe('绑定恶魔', () => {
     await flushSave(store);
     expect(bytes()).toEqual(fixture());
     expect(store.gallery).toEqual([entry]);
+  });
+});
+
+describe('monster identity, aura and stats (2026-12-18 anchors)', () => {
+  const mk = (row: number, seed: number, mlvl: number, maxLife2: number, affixes: number[]) => {
+    const p = new Uint8Array(116);
+    setU16(p, 0, 24); setU16(p, 4, row); setU16(p, 6, seed & 0xffff);
+    p[12] = 2; p[28] = mlvl;
+    affixes.forEach((a, i) => { p[80 + i] = a; });
+    setU16(p, 96, maxLife2);
+    return p;
+  };
+  test('payload identity is hcIdx + 1', () => {
+    expect(pets.monsterName(190)).toBe('乌达尔兽');
+    expect(pets.monsterName(310)).toBe('深渊恶魔');
+    expect(pets.monsterName(363)).toBe('邪魔之王');
+    expect(pets.monsterName(724)).toBe('黑色长枪手');
+    expect(pets.monsterArtKey(190)).toBe('monsters/pn-3');
+    expect(pets.monsterArtKey(363)).toBe('monsters/dm-2');
+  });
+  test('concrete aura from name seed, in-game anchor Vigor Lv14', () => {
+    expect(pets.demonAura([9, 25, 18, 5, 6, 27, 30], 3383, 85)).toEqual({ name: '活力', level: 14 });
+    expect(pets.demonAura([30], 17247, 85)).toEqual({ name: '狂热', level: 10 });
+    expect(pets.demonAura([30], 13747, 85)).toEqual({ name: '专注', level: 14 });
+    expect(pets.demonAura([30], 44943, 83)).toEqual({ name: '活力', level: 13 });
+    expect(pets.demonAura([5, 6, 27], 3383, 85)).toBeUndefined();
+  });
+  test('max life exact, base damage level-scaled', () => {
+    const urdar = pets.petStats(mk(190, 3383, 85, 36720, [9, 25, 18, 5, 6, 27, 30]));
+    expect(urdar.maxLife).toBe(18360);
+    expect(urdar.baseDmg).toEqual([86, 148]);
+    expect(pets.petStats(mk(310, 17247, 85, 36720, [30])).baseDmg).toEqual([81, 139]);
+    const venom = pets.petStats(mk(363, 44943, 83, 40000, [30]));
+    expect(venom.maxLife).toBe(20000);
+    expect(venom.baseDmg).toEqual([94, 150]);
   });
 });

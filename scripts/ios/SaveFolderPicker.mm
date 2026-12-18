@@ -646,6 +646,13 @@ static NSString *HLBImportSaveFolderWithBackupRoot(NSURL *selected, NSURL *works
     [fm removeItemAtURL:staged error:nil];
     return [@"error:" stringByAppendingString:error.localizedDescription];
   }
+  // Preserve the monster art pack (resources/monsters, copied in via Files)
+  // across item-art re-imports, which replace resources wholesale.
+  NSURL *oldMonsters = [workspace URLByAppendingPathComponent:@"monsters" isDirectory:YES];
+  NSURL *stagedMonsters = [staged URLByAppendingPathComponent:@"monsters" isDirectory:YES];
+  if ([fm fileExistsAtPath:oldMonsters.path] && ![fm fileExistsAtPath:stagedMonsters.path]) {
+    [fm copyItemAtURL:oldMonsters toURL:stagedMonsters error:nil];
+  }
   BOOL hadWorkspace = [fm fileExistsAtPath:workspace.path];
   NSURL *old = [backup URLByAppendingPathComponent:@"save" isDirectory:YES];
   if (hadWorkspace && ![fm moveItemAtURL:workspace toURL:old error:&error]) {
@@ -1069,6 +1076,13 @@ static NSString *HLBImportArt(NSURL *selected, NSURL *workspace) {
   if (![fm createDirectoryAtURL:backup withIntermediateDirectories:YES attributes:nil error:&error]) {
     [fm removeItemAtURL:staged error:nil];
     return [@"error:" stringByAppendingString:error.localizedDescription];
+  }
+  // Preserve the monster art pack (resources/monsters, copied in via Files)
+  // across item-art re-imports, which replace resources wholesale.
+  NSURL *oldMonsters = [workspace URLByAppendingPathComponent:@"monsters" isDirectory:YES];
+  NSURL *stagedMonsters = [staged URLByAppendingPathComponent:@"monsters" isDirectory:YES];
+  if ([fm fileExistsAtPath:oldMonsters.path] && ![fm fileExistsAtPath:stagedMonsters.path]) {
+    [fm copyItemAtURL:oldMonsters toURL:stagedMonsters error:nil];
   }
   BOOL hadWorkspace = [fm fileExistsAtPath:workspace.path];
   NSURL *old = [backup URLByAppendingPathComponent:@"resources" isDirectory:YES];
