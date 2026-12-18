@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>HLB 移动版原型 v3.4 · 宠物陈列室 · 血量与基础伤害</title>
+<title>HLB 移动版原型 v3.5 · 宠物陈列室 · 官方名繁转简</title>
 <style>
   :root{
     --gold:#d4b66a; --gold-dim:#9c7a34; --gold-faint:#6e5a2e;
@@ -912,12 +912,12 @@ const SPRITE = {
   venomlord: 'https://d2rhub.com/monsters/classic/dm.webp?v=70d66f06',
 };
 const PET_CUR = {
-  david: { id:'cur-david', name:'乌达尔', img:SPRITE.urdar, own:['火焰强化','法力燃烧','冰冷强化'], granted:GRANTED4.slice(), aura:'活力 Lv14', hp:'18,360', dmg:'86–148' },
+  david: { id:'cur-david', name:'乌达尔兽', img:SPRITE.urdar, own:['火焰强化','法力燃烧','冰冷强化'], granted:GRANTED4.slice(), aura:'活力 Lv14', hp:'18,360', dmg:'86–148' },
   sorstar: null,
 };
 let SHOWROOM = [
-  { id:'d1', name:'巨口魔', img:SPRITE.mawfiend, own:['石肤','魔法抵抗'], granted:GRANTED4.slice(), aura:'狂热 Lv10', hp:'18,360', dmg:'81–139', src:'David', date:'2026-12-17' },
-  { id:'d2', name:'毒液领主', img:SPRITE.venomlord, own:['闪电强化','冰冷强化'], granted:GRANTED4.slice(), aura:'活力 Lv13', hp:'20,000', dmg:'94–150', src:'David', date:'2026-12-17' },
+  { id:'d1', name:'深渊恶魔', img:SPRITE.mawfiend, own:['石肤','魔法抵抗'], granted:GRANTED4.slice(), aura:'狂热 Lv10', hp:'18,360', dmg:'81–139', src:'David', date:'2026-12-17' },
+  { id:'d2', name:'邪魔之王', img:SPRITE.venomlord, own:['闪电强化','冰冷强化'], granted:GRANTED4.slice(), aura:'活力 Lv13', hp:'20,000', dmg:'94–150', src:'David', date:'2026-12-17' },
 ];
 function statHTML(d){ return d.hp ? '<div class="petstats">生命上限 <b>'+d.hp+'</b> · 基础伤害 <b>'+d.dmg+'</b></div>' : ''; }
 function affixHTML(d){
