@@ -45,7 +45,11 @@ for r in rows:
         'demon': r['demon'] == '1',
         'baseDmg': [dmg(r, ''), dmg(r, '(N)'), dmg(r, '(H)')],
     })
-out = {'monsters': mons, 'dmScale': dm}
+su_rows = list(csv.DictReader(open(os.path.join(base, 'superuniques.txt')), delimiter='\t'))
+supers = [{'hcIdx': int(r['hcIdx']), 'nameZh': simp(chi[r['Name']]) if r['Name'] in chi else None,
+           'nameEn': eng.get(r['Name'], r['Name']), 'classId': r['Class']}
+          for r in su_rows if r['hcIdx'].strip().isdigit()]
+out = {'monsters': mons, 'dmScale': dm, 'superUniques': supers}
 dst = os.path.join(os.path.dirname(__file__), '..', '..', 'src', 'core', 'data', 'monsters.json')
 json.dump(out, open(dst, 'w'), ensure_ascii=False, separators=(',', ':'))
 print('wrote', dst, len(mons), 'monsters,', sum(m['demon'] for m in mons), 'demons')
