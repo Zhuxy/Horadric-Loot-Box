@@ -27,10 +27,28 @@ export function superUniqueInfo(payload: Uint8Array): SuperUnique | undefined {
 function classMonster(su: SuperUnique): MonsterInfo | undefined {
   return monsters.find(m => m.id === su.classId);
 }
+const CHAMPION_SUBTYPES: Record<number, string> = {
+  16: '冠军', 36: '幽灵', 37: '狂热者', 38: '被附身的', 39: '狂战士',
+};
+export type PetKind = 'normal' | 'champion' | 'unique' | 'minion' | 'superunique';
+export function petKind(payload: Uint8Array): { kind: PetKind; label?: string } {
+  if (superUniqueInfo(payload)) return { kind: 'superunique' };
+  const affixes = [...payload.slice(80, 87)];
+  const champ = affixes.find(a => a in CHAMPION_SUBTYPES);
+  if (champ !== undefined) return { kind: 'champion', label: CHAMPION_SUBTYPES[champ] };
+  if (affixes.includes(1)) return { kind: 'unique' };       // rndname
+  if (affixes.includes(2)) return { kind: 'minion' };       // hpmultiply
+  return { kind: 'normal' };
+}
 export function petName(payload: Uint8Array) {
   const su = superUniqueInfo(payload);
   if (su) return su.nameZh ?? su.nameEn ?? '未知超级暗金';
-  return monsterName(payload[4] | (payload[5] << 8));
+  const base = monsterName(payload[4] | (payload[5] << 8));
+  const { kind, label } = petKind(payload);
+  if (kind === 'champion') return `${label} · ${base}`;
+  if (kind === 'unique') return `暗金 · ${base}`;
+  if (kind === 'minion') return `暗金小弟 · ${base}`;
+  return base;
 }
 export function petArtKey(payload: Uint8Array) {
   const su = superUniqueInfo(payload);
@@ -61,7 +79,8 @@ export const affixNames = [
 const grants = new Set([5, 6, 27, 30]);
 export function groupAffixes(ids: number[]) {
   const own: string[] = [], granted: string[] = [];
-  for (const id of ids) if (id) (grants.has(id) ? granted : own).push(affixNames[id]);
+  const internal = new Set([1, 2, 3, 4, 16, 36, 37, 38, 39]);
+  for (const id of ids) if (id && !internal.has(id)) (grants.has(id) ? granted : own).push(affixNames[id]);
   return { own, granted };
 }
 
