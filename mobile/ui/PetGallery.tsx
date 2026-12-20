@@ -12,12 +12,9 @@ function Portrait({ payload, small = false }: { payload: Uint8Array; small?: boo
   const url = key && store.art?.sprites.has(key) ? store.platform.art?.url(key) : undefined;
   const [failed, setFailed] = useState<string>();
   const show = url && failed !== url;
-  return <>
-    <span className={`pet-stage${small ? ' pet-small' : ''}`} aria-hidden="true">
-      {show ? <img src={url} alt="" onError={() => setFailed(url)} /> : <span>{petName(payload)}</span>}
-    </span>
-    {!small && <small>{show ? '动态全身像 · 经典精灵图' : '暂无全身像 · 名称占位'}</small>}
-  </>;
+  return <span className={`pet-stage${small ? ' pet-small' : ''}`} aria-hidden="true">
+    {show ? <img src={url} alt="" onError={() => setFailed(url)} /> : <span>{petName(payload)}</span>}
+  </span>;
 }
 
 function Affixes({ ids, payload }: { ids: number[]; payload: Uint8Array }) {
@@ -25,10 +22,8 @@ function Affixes({ ids, payload }: { ids: number[]; payload: Uint8Array }) {
   const aura = petStats(payload).aura;
   const grantedLabels = granted.map(l => l === '光环强化' && aura ? `光环强化 · ${aura.name} Lv${aura.level}` : l);
   return <div className="pet-affixes">
-    {[own, grantedLabels].map((group, i) => <div key={i}>
-      <small>{i ? '技能赠送' : '自带词缀'}</small>
-      {group.length ? group.map((label, index) => <span key={index}>{label}</span>) : '无'}
-    </div>)}
+    <div>{own.map((label, index) => <span key={index}>{label}</span>)}</div>
+    <div>{grantedLabels.map((label, index) => <span key={index}>{label}</span>)}</div>
   </div>;
 }
 
@@ -63,7 +58,6 @@ export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
       {pet ? <section className="pet-card">
         <Portrait payload={pet.payload} />
         <h3>{petName(pet.payload)}</h3>
-        <p>{ch.name} 当前绑定的恶魔</p>
         <StatLine payload={pet.payload} />
         <Affixes ids={pet.affixes} payload={pet.payload} />
         <button disabled={!!block} onClick={() => store.changePet(docId, { type: 'collect' })}>收藏到陈列室</button>
@@ -72,7 +66,7 @@ export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
           ? '尚未绑定恶魔，可从陈列室部署或在游戏中绑定。' : ch.follower?.status === 'invalid' ? ch.follower.reason : '无法读取绑定恶魔数据'}
       </div>}
       <div className="pet-heading"><strong>陈列室</strong>
-        <small>账号共享 · 收藏副本 {store.galleryError ? '' : `· ${store.gallery.length} 只`}</small>
+        {!store.galleryError && <small>{store.gallery.length} 只</small>}
       </div>
       {block && <p role="status">{block}</p>}
       {!store.galleryError && !store.gallery.length && <div className="m-emptybox">陈列室还是空的<br />收藏不会改变角色当前的绑定。</div>}
