@@ -195,10 +195,10 @@ export class MobileStore extends Store {
     if (!doc || ch?.kind !== 'character') return false;
     try {
       if (this.galleryBlocker) throw new Error(this.galleryBlocker);
-      if (waypointLit(ch, act, index, difficulty)) return false;
-      const label = `点亮${['普通', '噩梦', '地狱'][difficulty]}${WAYPOINT_NAMES[act - 1][index]}`;
+      const lit = !waypointLit(ch, act, index, difficulty);
+      const label = `${lit ? '点亮' : '熄灭'}${['普通', '噩梦', '地狱'][difficulty]}${WAYPOINT_NAMES[act - 1][index]}`;
       this.snapshot(label, [id], () => { if (this.busy) doc.dirty = true; });
-      Object.assign(ch, withWaypoint(ch, act, index, difficulty));
+      Object.assign(ch, withWaypoint(ch, act, index, difficulty, lit));
       doc.dirty = true;
       scheduleSave(this);
       this.toast('success', `${label}，待保存`);

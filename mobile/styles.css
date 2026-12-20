@@ -1973,3 +1973,8 @@ h4 {
   font-size: 13px;
   color: var(--ink);
 }
+
+.m-wprow { display: grid; grid-template-columns: 1fr 52px 52px 52px; align-items: center;
+  padding: 5px 0; border-bottom: 1px dashed #ffffff14; font-size: 14px; }
+.m-wprow input { width: 20px; height: 20px; margin: 0 auto; accent-color: var(--gold); }
+.m-wphead { color: var(--ink-dim); font-size: 12px; text-align: center; }

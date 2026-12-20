@@ -52,11 +52,12 @@ export function waypointLit(ch: D2Character, act: number, index: number, difficu
   return bitAt(ch.head, sectionOffset(ch), difficulty, ACT_START[act - 1] + index);
 }
 
-/** Copy with one waypoint lit (never unlights). */
-export function withWaypoint(ch: D2Character, act: number, index: number, difficulty: number): D2Character {
+/** Copy with one waypoint set lit or unlit. */
+export function withWaypoint(ch: D2Character, act: number, index: number, difficulty: number, lit = true): D2Character {
   const off = sectionOffset(ch);
   const head = ch.head.slice();
   const bit = ACT_START[act - 1] + index;
-  head[off + 8 + difficulty * 24 + 2 + (bit >> 3)] |= 1 << (bit & 7);
+  const byte = off + 8 + difficulty * 24 + 2 + (bit >> 3);
+  head[byte] = lit ? head[byte] | (1 << (bit & 7)) : head[byte] & ~(1 << (bit & 7));
   return { ...ch, head };
 }
