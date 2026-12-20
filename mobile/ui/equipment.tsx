@@ -9,6 +9,8 @@ import {
 } from '../../src/core';
 import { useMemo } from 'react';
 import { useStore } from '../../src/ui/context';
+import { actWaypointProgress } from '../../src/core/waypoints';
+import { MobileStore } from './mobileStore';
 import { EquipDoll, MercDoll } from './doll';
 import { Grid, ItemBox } from './items';
 import { CELL, beltRows, charmStats, fmt, type ItemLoc } from './model';
@@ -196,7 +198,7 @@ function StatRow({ label, base, bonus }: { label: string; base: number; bonus: n
 }
 
 /** Read-only attributes page (SPEC §5.1.2). Scrolls; it has no draggable items. */
-export function AttributesScreen({ ch }: { ch: D2Character }) {
+export function AttributesScreen({ ch, docId }: { ch: D2Character; docId: string }) {
   const store = useStore();
   // ch is mutated in place, so identity alone can't key the memo — the store rev is the change signal
   const { s, gearOnly, charm } = useMemo(
@@ -286,6 +288,21 @@ export function AttributesScreen({ ch }: { ch: D2Character }) {
           {charm.advanced.length === 0 && <div className="m-faint m-center">背包里没有生效的护符。</div>}
         </section>
       )}
+      <section className="m-panel">
+        <h3>小站</h3>
+        {[1, 2, 3, 4, 5].map((act) => {
+          const { lit, total } = actWaypointProgress(ch, act);
+          return (
+            <div key={act} className="m-bonusline">
+              <span>Act {act} · {lit}/{total}</span>
+              <button disabled={lit === total || !(store instanceof MobileStore)}
+                onClick={() => store instanceof MobileStore && store.lightActWaypoints(docId, act)}>
+                {lit === total ? '已点亮' : '点亮全难度'}
+              </button>
+            </div>
+          );
+        })}
+      </section>
       <div className="m-faint m-small m-center">属性修改为后续版本功能，本页只读。</div>
       <div style={{ height: 16 }} />
     </div>

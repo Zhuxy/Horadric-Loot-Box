@@ -229,7 +229,7 @@ export function MobileApp() {
                 onGold={() => setGoldFrom({ docId: currentId, kind: 'inventory' })}
               />
             )}
-            {sub === 'attrs' && <AttributesScreen ch={ch} />}
+            {sub === 'attrs' && <AttributesScreen ch={ch} docId={currentId} />}
             {sub === 'skills' && <SkillsScreen ch={ch} />}
             {sub === 'pet' && <PetGallery key={currentId} docId={currentId} ch={ch} />}
             {sub === 'merc' && <MercScreen docId={currentId} ch={ch} />}

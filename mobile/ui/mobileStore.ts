@@ -1,5 +1,6 @@
 import { withDemon } from '../../src/core/d2s';
 import { collectPet, deploymentBlocker, parseGallery, serializeGallery, type PetEntry } from '../../src/core/petGallery';
+import { actWaypointProgress, withActWaypoints } from '../../src/core/waypoints';
 import type { Platform } from '../../src/platform/types';
 import { Store } from '../../src/state/store';
 import { TRAY_NAME } from './model';
@@ -181,6 +182,26 @@ export class MobileStore extends Store {
       }
       scheduleSave(this);
       this.toast('success', { collect: '已收藏副本，角色绑定不变', delete: '已删除收藏，角色绑定不变', deploy: '已部署，收藏保留，待保存' }[action.type]);
+      return true;
+    } catch (error) {
+      this.toast('error', (error as Error).message);
+      return false;
+    }
+  }
+
+  lightActWaypoints(id: string, act: number) {
+    const doc = this.docs.get(id);
+    const ch = doc?.doc;
+    if (!doc || ch?.kind !== 'character') return false;
+    try {
+      if (this.galleryBlocker) throw new Error(this.galleryBlocker);
+      const { lit, total } = actWaypointProgress(ch, act);
+      if (lit === total) { this.toast('info', `Act ${act} 小站已全部点亮`); return false; }
+      this.snapshot(`点亮 Act ${act} 小站`, [id], () => { if (this.busy) doc.dirty = true; });
+      Object.assign(ch, withActWaypoints(ch, act));
+      doc.dirty = true;
+      scheduleSave(this);
+      this.toast('success', `Act ${act} 小站已点亮（全难度 ${total}/${total}），待保存`);
       return true;
     } catch (error) {
       this.toast('error', (error as Error).message);
