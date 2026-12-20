@@ -238,3 +238,35 @@ describe('monster identity, aura and stats (2026-12-18 anchors)', () => {
     expect(venom.baseDmg).toEqual([94, 150]);
   });
 });
+
+describe('super unique bound demon', () => {
+  test('Infector of Souls resolves by superunique index, class Venom Lord', () => {
+    const p = new Uint8Array(116);
+    setU16(p, 0, 24); setU16(p, 2, 2); setU16(p, 4, 37); // superunique hcIdx 36 + 1
+    p[12] = 2; p[28] = 88;
+    [28, 5, 6, 27, 30].forEach((a, i) => { p[80 + i] = a; });
+    setU16(p, 96, 54000);
+    expect(pets.petName(p)).toBe('灵魂传播者');
+    expect(pets.petArtKey(p)).toBe('monsters/dm-2');
+    expect(pets.petStats(p).maxLife).toBe(27000);
+    expect(pets.petStats(p).baseDmg).toBeDefined();
+  });
+});
+
+describe('monster kinds', () => {
+  const mk = (affixes: number[]) => {
+    const p = new Uint8Array(116);
+    setU16(p, 0, 24); setU16(p, 2, 1); setU16(p, 4, 190);
+    affixes.forEach((a, i) => { p[80 + i] = a; });
+    return p;
+  };
+  test('champion subtypes, unique, minion names; internal mods hidden', () => {
+    expect(pets.petName(mk([16, 5, 6, 27, 30]))).toBe('冠军 · 乌达尔兽');
+    expect(pets.petName(mk([39, 5, 6, 27, 30]))).toBe('狂战士 · 乌达尔兽');
+    expect(pets.petName(mk([37, 5, 6, 27, 30]))).toBe('狂热者 · 乌达尔兽');
+    expect(pets.petName(mk([1, 17, 5, 6, 27, 30]))).toBe('暗金 · 乌达尔兽');
+    expect(pets.petName(mk([2, 3, 5, 6, 27, 30]))).toBe('暗金小弟 · 乌达尔兽');
+    expect(pets.petName(mk([9, 5, 6, 27, 30]))).toBe('乌达尔兽');
+    expect(pets.groupAffixes([16, 1, 2, 3, 9, 5, 30]).own).toEqual(['火焰强化']);
+  });
+});
