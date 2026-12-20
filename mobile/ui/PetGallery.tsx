@@ -1,20 +1,20 @@
 import { useState } from 'react';
 import type { D2Character } from '../../src/core/d2s';
-import { deploymentBlocker, groupAffixes, monsterArtKey, monsterName, petStats, samePet, type PetEntry } from '../../src/core/petGallery';
+import { deploymentBlocker, groupAffixes, petArtKey, petName, petStats, samePet, type PetEntry } from '../../src/core/petGallery';
 import { useStore } from '../../src/ui/context';
 import { MobileStore } from './mobileStore';
 import { Sheet } from './parts';
 import './petGallery.css';
 
-function Portrait({ row, small = false }: { row: number; small?: boolean }) {
+function Portrait({ payload, small = false }: { payload: Uint8Array; small?: boolean }) {
   const store = useStore();
-  const key = monsterArtKey(row);
+  const key = petArtKey(payload);
   const url = key && store.art?.sprites.has(key) ? store.platform.art?.url(key) : undefined;
   const [failed, setFailed] = useState<string>();
   const show = url && failed !== url;
   return <>
     <span className={`pet-stage${small ? ' pet-small' : ''}`} aria-hidden="true">
-      {show ? <img src={url} alt="" onError={() => setFailed(url)} /> : <span>{monsterName(row)}</span>}
+      {show ? <img src={url} alt="" onError={() => setFailed(url)} /> : <span>{petName(payload)}</span>}
     </span>
     {!small && <small>{show ? '动态全身像 · 经典精灵图' : '暂无全身像 · 名称占位'}</small>}
   </>;
@@ -61,8 +61,8 @@ export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
   return <>
     <div className="m-scroll pet-page">
       {pet ? <section className="pet-card">
-        <Portrait row={pet.monsterRow} />
-        <h3>{monsterName(pet.monsterRow)}</h3>
+        <Portrait payload={pet.payload} />
+        <h3>{petName(pet.payload)}</h3>
         <p>{ch.name} 当前绑定的恶魔</p>
         <StatLine payload={pet.payload} />
         <Affixes ids={pet.affixes} payload={pet.payload} />
@@ -79,8 +79,8 @@ export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
       <div className="pet-grid">
         {store.gallery.map(e => <button key={e.uid} aria-current={!!pet && samePet(pet.payload, e.payload)}
           onClick={() => { select(e); setStep('details'); }}>
-          <Portrait row={e.monsterRow} small />
-          <strong>{monsterName(e.monsterRow)}</strong>
+          <Portrait payload={e.payload} small />
+          <strong>{petName(e.payload)}</strong>
           <small>{summary(e)}</small>
         </button>)}
       </div>
@@ -88,8 +88,8 @@ export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
     {item && <div className="pet-overlay"><Sheet open onClose={close}>
       <div className="pet-detail">
         {step === 'details' ? <>
-          <Portrait row={item.monsterRow} />
-          <h3>{monsterName(item.monsterRow)}</h3>
+          <Portrait payload={item.payload} />
+          <h3>{petName(item.payload)}</h3>
           <p>收藏来源 {item.sourceCharacter} · {new Date(item.collectedAt).toLocaleDateString('zh-CN')}</p>
           <StatLine payload={item.payload} />
           <Affixes ids={item.affixes} payload={item.payload} />
@@ -99,7 +99,7 @@ export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
           </div>
           <p role="status">{reason || '部署将写入角色存档，游戏内效果待真机验证。'}</p>
         </> : step === 'delete' ? <>
-          <h3>删除收藏「{monsterName(item.monsterRow)}」？</h3>
+          <h3>删除收藏「{petName(item.payload)}」？</h3>
           <p>只删除陈列室里的副本，角色身上的恶魔不受影响。</p>
           <div className="m-sheet-btns">
             <button onClick={() => setStep('details')}>取消</button>
@@ -108,9 +108,9 @@ export function PetGallery({ ch, docId }: { ch: D2Character; docId: string }) {
             }}>确认删除</button>
           </div>
         </> : <>
-          <h3>替换 {ch.name} 当前绑定的「{pet && monsterName(pet.monsterRow)}」？</h3>
+          <h3>替换 {ch.name} 当前绑定的「{pet && petName(pet.payload)}」？</h3>
           {reason && <p role="status">{reason}</p>}
-          <p>部署「{monsterName(item.monsterRow)}」不会消耗收藏。直接部署将覆盖当前绑定。</p>
+          <p>部署「{petName(item.payload)}」不会消耗收藏。直接部署将覆盖当前绑定。</p>
           <div className="m-sheet-btns">
             <button className="m-primary m-wide" disabled={!!reason} onClick={() => deploy('keep')}>先收藏当前宠物再部署</button>
             <button disabled={!!reason} onClick={() => deploy('discard')}>直接部署</button>

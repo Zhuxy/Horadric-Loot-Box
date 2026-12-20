@@ -11,6 +11,50 @@ export interface MonsterInfo {
 }
 const monsters = monsterData.monsters as MonsterInfo[];
 const dmScale = monsterData.dmScale as number[][];
+interface SuperUnique { hcIdx: number; nameZh: string | null; nameEn: string | null; classId: string }
+const superUniques = (monsterData as { superUniques?: SuperUnique[] }).superUniques ?? [];
+
+/** Super uniques store their superuniques.txt hcIdx + 1 in the same payload
+ *  field, flagged by u16 +2 == 2 (normal binds carry 1). The row then points
+ *  at an unrelated placeholder monster ('an evil force'), which is the tell. */
+export function superUniqueInfo(payload: Uint8Array): SuperUnique | undefined {
+  const row = payload[4] | (payload[5] << 8);
+  const flagged = (payload[2] | (payload[3] << 8)) === 2;
+  const placeholder = monsterInfo(row)?.nameEn === 'an evil force';
+  if (!flagged && !placeholder) return undefined;
+  return superUniques.find(su => su.hcIdx === row - 1);
+}
+function classMonster(su: SuperUnique): MonsterInfo | undefined {
+  return monsters.find(m => m.id === su.classId);
+}
+const CHAMPION_SUBTYPES: Record<number, string> = {
+  16: '冠军', 36: '幽灵', 37: '狂热者', 38: '被附身的', 39: '狂战士',
+};
+export type PetKind = 'normal' | 'champion' | 'unique' | 'minion' | 'superunique';
+export function petKind(payload: Uint8Array): { kind: PetKind; label?: string } {
+  if (superUniqueInfo(payload)) return { kind: 'superunique' };
+  const affixes = [...payload.slice(80, 87)];
+  const champ = affixes.find(a => a in CHAMPION_SUBTYPES);
+  if (champ !== undefined) return { kind: 'champion', label: CHAMPION_SUBTYPES[champ] };
+  if (affixes.includes(1)) return { kind: 'unique' };       // rndname
+  if (affixes.includes(2)) return { kind: 'minion' };       // hpmultiply
+  return { kind: 'normal' };
+}
+export function petName(payload: Uint8Array) {
+  const su = superUniqueInfo(payload);
+  if (su) return su.nameZh ?? su.nameEn ?? '未知超级暗金';
+  const base = monsterName(payload[4] | (payload[5] << 8));
+  const { kind, label } = petKind(payload);
+  if (kind === 'champion') return `${label} · ${base}`;
+  if (kind === 'unique') return `暗金 · ${base}`;
+  if (kind === 'minion') return `暗金小弟 · ${base}`;
+  return base;
+}
+export function petArtKey(payload: Uint8Array) {
+  const su = superUniqueInfo(payload);
+  const m = su ? classMonster(su) : monsterInfo(payload[4] | (payload[5] << 8));
+  return m?.code ? `monsters/${m.code}-${m.transLvl}` : undefined;
+}
 
 export function monsterInfo(row: number): MonsterInfo | undefined {
   return monsters[row - 1]?.hcIdx === row - 1 ? monsters[row - 1] : undefined;
@@ -35,7 +79,8 @@ export const affixNames = [
 const grants = new Set([5, 6, 27, 30]);
 export function groupAffixes(ids: number[]) {
   const own: string[] = [], granted: string[] = [];
-  for (const id of ids) if (id) (grants.has(id) ? granted : own).push(affixNames[id]);
+  const internal = new Set([1, 2, 3, 4, 16, 36, 37, 38, 39]);
+  for (const id of ids) if (id && !internal.has(id)) (grants.has(id) ? granted : own).push(affixNames[id]);
   return { own, granted };
 }
 
@@ -78,7 +123,8 @@ export function petStats(payload: Uint8Array): PetStats {
   const mlvl = payload[28];
   const seed = (payload[6] | (payload[7] << 8) | (payload[8] << 16) | (payload[9] << 24)) >>> 0;
   const affixes = Array.from(payload.slice(80, 87));
-  const raw = monsterInfo(row)?.baseDmg[difficulty];
+  const su = superUniqueInfo(payload);
+  const raw = (su ? classMonster(su) : monsterInfo(row))?.baseDmg[difficulty];
   const scale = dmScale[difficulty]?.[mlvl] ?? 100;
   return {
     maxLife: (payload[96] | (payload[97] << 8)) / 2,
