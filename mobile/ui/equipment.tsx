@@ -291,20 +291,17 @@ export function AttributesScreen({ ch, docId }: { ch: D2Character; docId: string
       {WAYPOINT_NAMES.map((names, a) => (
         <section key={a} className="m-panel">
           <h3>Act {a + 1} 小站</h3>
+          <div className="m-wprow m-wphead"><span />
+            {['普通', '噩梦', '地狱'].map((label) => <span key={label}>{label}</span>)}
+          </div>
           {names.map((name, i) => (
-            <div key={name} className="m-bonusline">
+            <div key={name} className="m-wprow">
               <span>{name}</span>
-              <span>
-                {['普通', '噩梦', '地狱'].map((label, d) => {
-                  const lit = waypointLit(ch, a + 1, i, d);
-                  return (
-                    <button key={label} disabled={lit || !(store instanceof MobileStore)}
-                      onClick={() => store instanceof MobileStore && store.lightWaypoint(docId, a + 1, i, d)}>
-                      {lit ? `${label} ✓` : label}
-                    </button>
-                  );
-                })}
-              </span>
+              {[0, 1, 2].map((d) => (
+                <input key={d} type="checkbox" checked={waypointLit(ch, a + 1, i, d)}
+                  disabled={!(store instanceof MobileStore)}
+                  onChange={() => store instanceof MobileStore && store.lightWaypoint(docId, a + 1, i, d)} />
+              ))}
             </div>
           ))}
         </section>
