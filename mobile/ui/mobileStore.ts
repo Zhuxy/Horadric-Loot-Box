@@ -1,6 +1,6 @@
 import { withDemon } from '../../src/core/d2s';
 import { collectPet, deploymentBlocker, parseGallery, serializeGallery, type PetEntry } from '../../src/core/petGallery';
-import { actWaypointProgress, withActWaypoints } from '../../src/core/waypoints';
+import { WAYPOINT_NAMES, waypointLit, withWaypoint } from '../../src/core/waypoints';
 import type { Platform } from '../../src/platform/types';
 import { Store } from '../../src/state/store';
 import { TRAY_NAME } from './model';
@@ -189,19 +189,19 @@ export class MobileStore extends Store {
     }
   }
 
-  lightActWaypoints(id: string, act: number) {
+  lightWaypoint(id: string, act: number, index: number, difficulty: number) {
     const doc = this.docs.get(id);
     const ch = doc?.doc;
     if (!doc || ch?.kind !== 'character') return false;
     try {
       if (this.galleryBlocker) throw new Error(this.galleryBlocker);
-      const { lit, total } = actWaypointProgress(ch, act);
-      if (lit === total) { this.toast('info', `Act ${act} 小站已全部点亮`); return false; }
-      this.snapshot(`点亮 Act ${act} 小站`, [id], () => { if (this.busy) doc.dirty = true; });
-      Object.assign(ch, withActWaypoints(ch, act));
+      if (waypointLit(ch, act, index, difficulty)) return false;
+      const label = `点亮${['普通', '噩梦', '地狱'][difficulty]}${WAYPOINT_NAMES[act - 1][index]}`;
+      this.snapshot(label, [id], () => { if (this.busy) doc.dirty = true; });
+      Object.assign(ch, withWaypoint(ch, act, index, difficulty));
       doc.dirty = true;
       scheduleSave(this);
-      this.toast('success', `Act ${act} 小站已点亮（全难度 ${total}/${total}），待保存`);
+      this.toast('success', `${label}，待保存`);
       return true;
     } catch (error) {
       this.toast('error', (error as Error).message);

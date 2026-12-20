@@ -9,7 +9,7 @@ import {
 } from '../../src/core';
 import { useMemo } from 'react';
 import { useStore } from '../../src/ui/context';
-import { actWaypointProgress } from '../../src/core/waypoints';
+import { WAYPOINT_NAMES, waypointLit } from '../../src/core/waypoints';
 import { MobileStore } from './mobileStore';
 import { EquipDoll, MercDoll } from './doll';
 import { Grid, ItemBox } from './items';
@@ -288,21 +288,27 @@ export function AttributesScreen({ ch, docId }: { ch: D2Character; docId: string
           {charm.advanced.length === 0 && <div className="m-faint m-center">背包里没有生效的护符。</div>}
         </section>
       )}
-      <section className="m-panel">
-        <h3>小站</h3>
-        {[1, 2, 3, 4, 5].map((act) => {
-          const { lit, total } = actWaypointProgress(ch, act);
-          return (
-            <div key={act} className="m-bonusline">
-              <span>Act {act} · {lit}/{total}</span>
-              <button disabled={lit === total || !(store instanceof MobileStore)}
-                onClick={() => store instanceof MobileStore && store.lightActWaypoints(docId, act)}>
-                {lit === total ? '已点亮' : '点亮全难度'}
-              </button>
+      {WAYPOINT_NAMES.map((names, a) => (
+        <section key={a} className="m-panel">
+          <h3>Act {a + 1} 小站</h3>
+          {names.map((name, i) => (
+            <div key={name} className="m-bonusline">
+              <span>{name}</span>
+              <span>
+                {['普通', '噩梦', '地狱'].map((label, d) => {
+                  const lit = waypointLit(ch, a + 1, i, d);
+                  return (
+                    <button key={label} disabled={lit || !(store instanceof MobileStore)}
+                      onClick={() => store instanceof MobileStore && store.lightWaypoint(docId, a + 1, i, d)}>
+                      {lit ? `${label} ✓` : label}
+                    </button>
+                  );
+                })}
+              </span>
             </div>
-          );
-        })}
-      </section>
+          ))}
+        </section>
+      ))}
       <div className="m-faint m-small m-center">属性修改为后续版本功能，本页只读。</div>
       <div style={{ height: 16 }} />
     </div>

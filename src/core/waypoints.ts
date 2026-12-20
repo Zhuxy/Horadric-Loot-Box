@@ -39,3 +39,24 @@ export function withActWaypoints(ch: D2Character, act: number): D2Character {
     }
   return { ...ch, head };
 }
+
+export const WAYPOINT_NAMES: string[][] = [
+  ['罗格营地', '冰冷之原', '石块旷野', '黑暗森林', '黑色荒地', '外侧回廊', '监牢第一层', '内侧回廊', '地下墓穴第二层'],
+  ['鲁·高因', '下水道第二层', '干燥的高地', '死亡之殿第二层', '遥远的绿洲', '遗失的城市', '皇宫地窖第一层', '神秘庇难所', '术士的峡谷'],
+  ['库拉斯特海港', '蜘蛛森林', '庞大湿地', '剥皮丛林', '库拉斯特下层', '库拉斯特商场', '库拉斯特上层', '崔凡克', '憎恨的囚牢第二层'],
+  ['群魔堡垒', '神罚之城', '火焰之河'],
+  ['哈洛加斯', '冰冻高地', '亚瑞特高原', '水晶通道', '冰川之径', '痛苦之厅', '冰冻苔原', '远古之路', '世界之石要塞第二层'],
+];
+
+export function waypointLit(ch: D2Character, act: number, index: number, difficulty: number): boolean {
+  return bitAt(ch.head, sectionOffset(ch), difficulty, ACT_START[act - 1] + index);
+}
+
+/** Copy with one waypoint lit (never unlights). */
+export function withWaypoint(ch: D2Character, act: number, index: number, difficulty: number): D2Character {
+  const off = sectionOffset(ch);
+  const head = ch.head.slice();
+  const bit = ACT_START[act - 1] + index;
+  head[off + 8 + difficulty * 24 + 2 + (bit >> 3)] |= 1 << (bit & 7);
+  return { ...ch, head };
+}
