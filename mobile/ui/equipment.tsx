@@ -309,7 +309,7 @@ export function AttributesScreen({ ch, docId }: { ch: D2Character; docId: string
           ))}
         </section>
       ))}
-      <div className="m-faint m-small m-center">属性修改为后续版本功能，本页只读。</div>
+      <div className="m-faint m-small m-center">属性为只读，小站可手动点亮。</div>
       <div style={{ height: 16 }} />
     </div>
   );
